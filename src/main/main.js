@@ -24,6 +24,7 @@ const NOM = 'Bilan des eaux', EXE = 'Bilan_Eaux';
 const Eaux = require('../shared/eaux');
 const zip = require('./zip');
 const docx = require('./docx');
+const modele = require('./modele');
 
 /* ---------- Dossier de données : à côté du programme (Bilan_Eaux.exe) s'il est accessible en écriture, sinon profil utilisateur ---------- */
 function pickDataDir() {
@@ -158,7 +159,7 @@ function exiger(ok, quoi) {
   throw new Error(`Mode administrateur nécessaire pour ${quoi} (bouton 🔑).`);
 }
 const TABLES_LIBRES = new Set(['mesures', 'volumes', 'hdc', 'bilans', 'recap', 'imports']);
-const PARAMS_LIBRES = new Set(['derniere_extraction']);
+const PARAMS_LIBRES = new Set(['derniere_extraction', 'analyses']);
 const exigerTable = (t) => exiger(TABLES_LIBRES.has(t) || adminActif(), 'modifier « ' + t + ' »');
 let notifDroits = '';
 function envoyerDroits() { const d = identite(); const k = JSON.stringify(d); if (k !== notifDroits) { notifDroits = k; send('droits', d); } }
@@ -508,6 +509,68 @@ h('rapport:docx', async (nom, contenu) => {
   CONFIG.pdfDir = path.dirname(r.filePath); saveConfig();
   log('Document Word : ' + r.filePath);
   return { ok: true, chemin: r.filePath, copie };
+});
+
+/* ---------- Modèle Word du rapport annuel ----------
+   Le rapport Word d'une année est transformé en modèle : les valeurs chiffrées et les années deviennent des balises
+   {{SERIE}}, {{SERIE|N-1}}, {{evolpct SERIE}}… Le modèle est partagé à côté de la base réseau (sinon dans le dossier
+   de données du poste). Création et remplacement : mode administrateur ; génération : tout le monde. */
+const MODELE_NOM = 'Bilan_Eaux_modele_rapport.docx';
+function modeleChemin() {
+  if (CONFIG.netDbPath) { const d = path.dirname(CONFIG.netDbPath); try { if (fs.existsSync(d)) return path.join(d, MODELE_NOM); } catch (e) {} }
+  return path.join(DATA_DIR, MODELE_NOM);
+}
+function modeleLire() {
+  const c = modeleChemin(); if (fs.existsSync(c)) return fs.readFileSync(c);
+  const local = path.join(DATA_DIR, MODELE_NOM); return fs.existsSync(local) ? fs.readFileSync(local) : null;
+}
+function modeleEcrire(buf, meta) {
+  const c = modeleChemin(); fs.mkdirSync(path.dirname(c), { recursive: true });
+  if (fs.existsSync(c)) fs.copyFileSync(c, c.replace(/\.docx$/, '.precedent.docx'));
+  fs.writeFileSync(c, buf); if (c !== path.join(DATA_DIR, MODELE_NOM)) fs.writeFileSync(path.join(DATA_DIR, MODELE_NOM), buf);
+  store.setParam('modele', Object.assign({ date: new Date().toISOString(), auteur: auteurCourant(), balises: modele.balises(buf) }, meta));
+  return c;
+}
+h('modele:etat', () => {
+  const buf = modeleLire(), meta = store.getParam('modele', null);
+  return { present: !!buf, chemin: buf ? modeleChemin() : null, partage: !!CONFIG.netDbPath, meta, balises: buf ? modele.balises(buf) : [] };
+});
+async function choisirDocx(titre) {
+  const r = await dialog.showOpenDialog(win, { title: titre, properties: ['openFile'], filters: [{ name: 'Document Word', extensions: ['docx'] }] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+}
+h('modele:creer', async (chemin) => {
+  exiger(adminActif(), 'créer le modèle du rapport');
+  chemin = chemin || await choisirDocx('Rapport Word d\'une année à transformer en modèle'); if (!chemin) return null;
+  const r = modele.creer(fs.readFileSync(chemin), path.basename(chemin));
+  const c = modeleEcrire(r.buf, { origine: path.basename(chemin), annee: r.annee, type: 'créé' });
+  log(`Modèle du rapport créé depuis ${path.basename(chemin)} : ${r.rapport.balises} balise(s), ${r.rapport.ambigus.length} valeur(s) à vérifier.`);
+  return { chemin: c, rapport: r.rapport, annee: r.annee };
+});
+h('modele:remplacer', async (chemin) => {
+  exiger(adminActif(), 'remplacer le modèle du rapport');
+  chemin = chemin || await choisirDocx('Modèle Word (avec balises {{…}}) corrigé'); if (!chemin) return null;
+  const buf = fs.readFileSync(chemin), b = modele.balises(buf);
+  if (!b.length) throw new Error('ce document ne contient aucune balise {{…}} : utilisez « Créer depuis un rapport Word ».');
+  const c = modeleEcrire(buf, { origine: path.basename(chemin), type: 'remplacé' });
+  log(`Modèle du rapport remplacé par ${path.basename(chemin)} (${b.length} balise(s)).`);
+  return { chemin: c, balises: b };
+});
+h('modele:telecharger', async () => {
+  const buf = modeleLire(); if (!buf) throw new Error('aucun modèle');
+  const r = await dialog.showSaveDialog(win, { title: 'Enregistrer le modèle (à corriger dans Word puis « Remplacer »)', defaultPath: path.join(CONFIG.pdfDir || app.getPath('documents'), MODELE_NOM), filters: [{ name: 'Document Word', extensions: ['docx'] }] });
+  if (r.canceled) return null; fs.writeFileSync(r.filePath, buf); PRODUITS.add(path.resolve(r.filePath)); return { chemin: r.filePath };
+});
+h('modele:generer', async (nom, donnees) => {
+  const buf = modeleLire(); if (!buf) throw new Error('aucun modèle : créez-le depuis un rapport Word (mode administrateur).');
+  const r = modele.generer(buf, donnees);
+  nom = nomSur(nom, 'docx'); fs.mkdirSync(EXPORTS, { recursive: true });
+  const copie = path.join(EXPORTS, nom); fs.writeFileSync(copie, r.buf); PRODUITS.add(path.resolve(copie));
+  const d = await dialog.showSaveDialog(win, { title: 'Enregistrer le rapport', defaultPath: path.join(CONFIG.pdfDir || app.getPath('documents'), nom), filters: [{ name: 'Document Word', extensions: ['docx'] }] });
+  let chemin = copie;
+  if (!d.canceled) { fs.writeFileSync(d.filePath, r.buf); PRODUITS.add(path.resolve(d.filePath)); CONFIG.pdfDir = path.dirname(d.filePath); saveConfig(); chemin = d.filePath; }
+  log(`Rapport ${donnees.annee} généré depuis le modèle : ${chemin}`);
+  return { ok: true, chemin, copie, rapport: r.rapport };
 });
 
 /* ---------- Mise à jour de l'application (même mécanisme que SPRE Terrain : app.asar signé, .exe inchangé) ---------- */

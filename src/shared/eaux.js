@@ -294,6 +294,8 @@
     ['OSIRIS.vol', 'OSIRIS (vide annulaire) : volume P1 + P2 + P3', 'm3', 1, R => val(R.osiris.vol)],
     ['OSIRIS.bq', 'OSIRIS (vide annulaire) : activité ³H rejetée', 'Bq', 'sci', R => val(R.osiris.bq)],
     ['ISIS.vol', 'ISIS : volume N1 + N2 + C3 + LE', 'm3', 1, R => val(R.isis.vol)],
+    ['TOTAL.vol', 'INB 40 : volume total recueilli (OSIRIS + ISIS)', 'm3', 1, () => null],
+    ['TOTAL.bq', 'INB 40 : activité ³H totale rejetée (OSIRIS + ISIS)', 'Bq', 'sci', () => null],
     ['ISIS.bq', 'ISIS : activité ³H annuelle', 'Bq', 'sci', R => val(R.isis.bq)],
     ['WS.vol', 'Joint water-stop : volume', 'L', 2, R => R.ws.find(x => x.code === 'WS') ? val(R.ws.find(x => x.code === 'WS').volL) : null],
     ['WS.h3', 'Joint water-stop : activité volumique moyenne ³H', 'Bq/L', 0, R => R.ws.find(x => x.code === 'WS') ? val(R.ws.find(x => x.code === 'WS').bql) : null],
@@ -325,6 +327,8 @@
     ['BARB.max', 'Barbacanes : ³H max', 'Bq/L', 0, R => val(R.barb.max)],
     ['BARB.moy', 'Barbacanes : ³H moyenne', 'Bq/L', 0, R => val(R.barb.moy)],
     ['ISIS.h3', 'Global ISIS : ³H moyen (moyenne des trimestres N1, N2, C3, LE)', 'Bq/L', 0, R => val(R.isis.moy)],
+    ['ISIS.h3min', 'Global ISIS : ³H trimestriel min', 'Bq/L', 0, R => val(min(R.isis.moyT))],
+    ['ISIS.h3max', 'Global ISIS : ³H trimestriel max', 'Bq/L', 0, R => val(max(R.isis.moyT))],
     ['ISIS.a', 'Global ISIS (hebdo) : α', 'Bq/L', 2, R => vi(R.hebdo.PI.A)],
     ['ISIS.b', 'Global ISIS (hebdo) : β', 'Bq/L', 2, R => vi(R.hebdo.PI.B)],
     ['ISIS.co60', 'Global ISIS (hebdo) : ⁶⁰Co', 'Bq/L', 2, R => vi(R.hebdo.PI.CO60)],
@@ -381,6 +385,18 @@
       if (x && x.v !== null && isFinite(x.v)) return { v: x.v, inf: !!x.inf, src: 'calcul' };
     }
     if (ok) return { v: +r.valeur, inf: !!+r.inf || r.inf === true, src: 'repris', source: r.source };
+    return periode ? null : derivee(id, annee, ctx);
+  }
+  /* valeurs déduites d'autres séries quand elles ne sont ni calculées ni reprises : totaux INB, statistiques des valeurs
+     mensuelles (drain sous canal aux lundis, capacités) ou trimestrielles (global ISIS) des graphiques repris */
+  function derivee(id, annee, ctx) {
+    const S = (i, p) => valeurSerie(i, annee, ctx, p || '');
+    if (id === 'TOTAL.vol' || id === 'TOTAL.bq') { const k = id.split('.')[1], a = S('OSIRIS.' + k), b = S('ISIS.' + k); return a || b ? { v: (a ? a.v : 0) + (b ? b.v : 0), inf: false, src: (a || b).src === 'calcul' ? 'calcul' : 'derive' } : null; }
+    const mens = (sp, n) => { const l = []; for (let k = 1; k <= n; k++) { const o = S(sp, n === 12 ? periodeM(k) : 'T' + k); if (o) l.push(o.v); } return l; };
+    const st = (l, f) => l.length ? { v: f(l), inf: false, src: 'derive' } : null;
+    if (/^HDC\.(min|max|moy)$/.test(id)) { const l = mens('HDC.mois', 12); return st(l, id.endsWith('min') ? x => Math.min(...x) : id.endsWith('max') ? x => Math.max(...x) : moy); }
+    if (id === 'CAP.h3') return st(mens('CAP.mois', 12), moy);
+    if (/^ISIS\.h3(min|max)?$/.test(id)) { const l = mens('ISIS.h3.T', 4); return st(l, id.endsWith('min') ? x => Math.min(...x) : id.endsWith('max') ? x => Math.max(...x) : moy); }
     return null;
   }
 
@@ -1011,9 +1027,278 @@
     return { rapport, vals };
   }
 
+  /* ======================================================================================
+     ANALYSES : comparaisons et calculs complémentaires (repris des commentaires du rapport Word)
+     ====================================================================================== */
+  const pctTxt = e => fmtDec(Math.abs(e) * 100, Math.abs(e) < 0.1 ? 1 : 0) + ' %';
+  const sensTxt = (e, seuil = 0.05) => e === null ? '' : Math.abs(e) < seuil ? 'stable' : e > 0 ? 'augmentation' : 'diminution';
+  /* comparaison de toutes les séries entre l'année N et une année de référence */
+  function comparer(ctx, N, ref = N - 1) {
+    return SERIES.map(s => {
+      const a = valeurSerie(s.id, N, ctx), b = valeurSerie(s.id, ref, ctx);
+      const ecart = a && b ? a.v - b.v : null, pct = a && b && b.v ? (a.v - b.v) / Math.abs(b.v) : null, facteur = a && b && b.v ? a.v / b.v : null;
+      const bothInf = a && b && a.inf && b.inf;
+      return { id: s.id, l: s.l, u: s.u, f: s.f, a, b, ecart, pct, facteur, sens: bothInf ? 'inférieur aux seuils' : sensTxt(pct), texte: a ? evolution(a, b, s) : '' };
+    });
+  }
+  /* plage d'une série sur les nb dernières années (« depuis 2021, l'activité varie entre 0,8 et 1,7 MBq ») */
+  function plage(ctx, id, N, nb = 5) {
+    const l = []; for (let a = N - nb + 1; a <= N; a++) { const o = valeurSerie(id, a, ctx); if (o) l.push({ annee: a, v: o.v, inf: o.inf }); }
+    if (!l.length) return null;
+    const mi = l.reduce((x, y) => y.v < x.v ? y : x), ma = l.reduce((x, y) => y.v > x.v ? y : x);
+    return { min: mi, max: ma, moy: moy(l.map(x => x.v)), n: l.length, de: N - nb + 1, a: N, valeurs: l };
+  }
+  /* droite des moindres carrés y = a·x + b (x = rang), coefficient de détermination R² */
+  function tendance(ys) {
+    const p = ys.map((y, i) => ({ x: i, y })).filter(q => q.y !== null && q.y !== undefined && isFinite(q.y));
+    if (p.length < 3) return null;
+    const n = p.length, mx = p.reduce((a, q) => a + q.x, 0) / n, my = p.reduce((a, q) => a + q.y, 0) / n;
+    const sxx = p.reduce((a, q) => a + (q.x - mx) ** 2, 0), sxy = p.reduce((a, q) => a + (q.x - mx) * (q.y - my), 0), syy = p.reduce((a, q) => a + (q.y - my) ** 2, 0);
+    if (!sxx) return null;
+    const pente = sxy / sxx, origine = my - pente * mx, r2 = syy ? (sxy * sxy) / (sxx * syy) : 1;
+    return { pente, origine, r2, n, moyenne: my, debut: origine + pente * p[0].x, fin: origine + pente * p[n - 1].x, x0: p[0].x, x1: p[n - 1].x };
+  }
+  /* tendance mensuelle d'une série (capacités, drain sous canal) sur l'année N : pente par mois, variation sur 12 mois, linéarité */
+  function tendanceMensuelle(ctx, id, N) {
+    const ys = []; for (let k = 1; k <= 12; k++) { const o = valeurSerie(id, N, ctx, periodeM(k)); ys.push(o ? o.v : null); }
+    const t = tendance(ys); if (!t) return null;
+    const annuel = t.moyenne ? t.pente * 12 / t.moyenne : null;
+    return Object.assign(t, { serie: id, annee: N, valeurs: ys, variationAnnuelle: annuel, lineaire: t.r2 >= 0.9 });
+  }
+  /* évolution de l'activité rejetée A = V × C entre N-1 et N : part due au volume et part due à l'activité volumique
+     (décomposition symétrique, la somme des deux effets est exactement la variation de l'activité) */
+  function effetVolume(ctx, N, cle = 'DC') {
+    const ids = { DC: ['DC.vol', 'DC.h3', 'DC.bq'], OSIRIS: ['OSIRIS.vol', null, 'OSIRIS.bq'], ISIS: ['ISIS.vol', null, 'ISIS.bq'] }[cle];
+    const g = (id, a) => { const o = id ? valeurSerie(id, a, ctx) : null; return o ? o.v : null; };
+    const V1 = g(ids[0], N), V0 = g(ids[0], N - 1);
+    let C1 = g(ids[1], N), C0 = g(ids[1], N - 1);
+    const A1 = g(ids[2], N), A0 = g(ids[2], N - 1);
+    if (C1 === null && A1 !== null && V1) C1 = A1 / V1 / 1000;
+    if (C0 === null && A0 !== null && V0) C0 = A0 / V0 / 1000;
+    if ([V1, V0, C1, C0].some(x => x === null)) return null;
+    const a1 = A1 !== null ? A1 : V1 * C1 * 1000, a0 = A0 !== null ? A0 : V0 * C0 * 1000;
+    const eV = (V1 - V0) * (C0 + C1) / 2 * 1000, eC = (C1 - C0) * (V0 + V1) / 2 * 1000, dA = V1 * C1 * 1000 - V0 * C0 * 1000;
+    return { cle, N, V0, V1, C0, C1, A0: a0, A1: a1, dA, effetVolume: eV, effetActivite: eC, partVolume: dA ? eV / dA : null, dominant: Math.abs(eV) >= Math.abs(eC) ? 'volume' : 'activité volumique' };
+  }
+  /* valeurs atypiques : écart d'un facteur ≥ 5 (par défaut) avec la médiane des autres valeurs du même point dans l'année
+     (ex. P2 2023 : 15 Bq/L au T1 pour ~700 Bq/L habituellement) */
+  function mediane(l) { const x = l.filter(v => v !== null && v !== undefined && isFinite(v)).sort((a, b) => a - b); if (!x.length) return null; const m = Math.floor(x.length / 2); return x.length % 2 ? x[m] : (x[m - 1] + x[m]) / 2; }
+  function atypiques(R, facteur = 5) {
+    const out = [];
+    const test = (point, lib, vals, perLib, min = 3) => vals.forEach((v, i) => {
+      if (!v || v.inf || !isFinite(v.v)) return;
+      const autres = vals.filter((w, j) => j !== i && w && !w.inf).map(w => w.v);
+      if (autres.length < min) return;
+      const md = mediane(autres); if (!md || md <= 0 || v.v <= 0) return;
+      const r = v.v / md;
+      if (r >= facteur || r <= 1 / facteur) out.push({ point, libelle: lib, periode: perLib(i), v: v.v, mediane: md, ratio: r });
+    });
+    const tri = (c, lib, t) => test(c, lib, t, i => TRIM[i]);
+    tri('DC', 'Drain sous canal', R.dc.t.map(x => x.m));
+    for (const c of ['P1', 'P2', 'P3']) tri(c, 'Puisard ' + c, R.puisards[c].t.map(x => x.m));
+    for (const p of R.isis.pts) tri(p.code, p.libelle, p.t.map(x => x.m));
+    for (const p of R.barb.pts) tri(p.code, 'Barbacane ' + p.code, p.t);
+    for (const [c, p] of Object.entries(R.ext)) tri(c, c, p.t);
+    test('HDC', 'Drain sous canal (lundis)', R.hdc.mois.map(m => m.bql === null ? null : { v: m.bql, inf: false }), i => MOIS[i], 3);
+    return out;
+  }
+  /* points sans prélèvement (secs) : trimestres sans résultat, « aucune venue d'eau » si aucun trimestre */
+  function sansPrelevement(R, points) {
+    const pts = (points && points.length ? points : POINTS).filter(p => p.actif !== false && p.actif !== 0 && p.freq === 'T' && (p.nucls || []).includes('H3'));
+    const val = c => {
+      if (c === 'DC') return R.dc.t.map(x => x.m);
+      if (R.puisards[c]) return R.puisards[c].t.map(x => x.m);
+      const i = R.isis.pts.find(x => x.code === c); if (i) return i.t.map(x => x.m);
+      const b = R.barb.pts.find(x => x.code === c); if (b) return b.t;
+      if (R.ext[c]) return R.ext[c].t;
+      const w = R.ws.find(x => x.code === c); if (w) return w.t.map(x => x.m);
+      return null;
+    };
+    const out = [], aDesDonnees = g => pts.some(p => p.groupe === g && (val(p.code) || []).some(Boolean));
+    for (const p of pts) { if (!aDesDonnees(p.groupe)) continue; const v = val(p.code); if (!v) continue; const manq = TRIM.filter((t, i) => !v[i]); if (manq.length) out.push({ code: p.code, libelle: p.libelle, groupe: p.groupe, manquants: manq, sec: manq.length === 4 }); }
+    return out;
+  }
+  /* comparaison point par point (moyenne annuelle ³H) entre N et N-1 */
+  function comparerPoints(R, Rp) {
+    const lst = (X) => {
+      const m = new Map();
+      if (!X) return m;
+      const add = (code, groupe, v) => { if (v !== null && v !== undefined) m.set(code, { groupe, v }); };
+      add('DC', 'VA', X.dc.bql); for (const c of ['P1', 'P2', 'P3']) add(c, 'VA', X.puisards[c].moy);
+      for (const p of X.isis.pts) add(p.code, 'ISIS', p.moy);
+      for (const p of X.barb.pts) add(p.code, 'BARB' + (p.zone ? ' ' + p.zone : ''), p.moy);
+      for (const [c, p] of Object.entries(X.ext)) add(c, 'EXT', p.moy);
+      for (const p of X.ws) add(p.code, 'WS', p.bql);
+      return m;
+    };
+    const a = lst(R), b = lst(Rp), out = [];
+    for (const [code, x] of a) { const y = b.get(code); out.push({ code, groupe: x.groupe, n: x.v, p: y ? y.v : null, pct: y && y.v ? (x.v - y.v) / y.v : null }); }
+    for (const [code, y] of b) if (!a.has(code)) out.push({ code, groupe: y.groupe, n: null, p: y.v, pct: null });
+    return out;
+  }
+  /* volumes du drain sous canal : relevés trimestriels (fiches n°437) et somme des volumes calculés aux lundis (H - DC) */
+  function volumesDC(R, Rsuivant) {
+    const lignes = (R.hdc.lignes || []).concat(Rsuivant ? Rsuivant.hdc.lignes || [] : []);
+    return TRIM.map((t, i) => {
+      const mois = i < 3 ? [4 + 3 * i, 5 + 3 * i, 6 + 3 * i] : [1, 2, 3], an = i < 3 ? R.annee : R.annee + 1;
+      const L = lignes.filter(l => +l.date.slice(0, 4) === an && mois.includes(+l.date.slice(5, 7)));
+      const lundis = L.length ? somme(L.map(l => l.vol)) : null, releve = R.dc.t[i].vol;
+      return { t, releve, lundis, n: L.length, ecart: releve !== null && lundis !== null && releve ? (lundis - releve) / releve : null };
+    });
+  }
+  /* série détaillée d'un point (graphiques personnalisés) : valeurs par trimestre, mois ou semaine sur plusieurs années.
+     mesures(an) → résultats de l'année (Bq/L) */
+  function serieDetail(mesures, { point, nucl = 'H3', de, a, per = 'T' }) {
+    const pts = [];
+    for (let an = +de; an <= +a; an++) {
+      const M = new Map((mesures(an) || []).filter(m => m.point === point && m.nucl === nucl && !m.deleted).map(m => [m.periode, m]));
+      const n = per === 'T' ? 4 : per === 'M' ? 12 : 53;
+      for (let k = 1; k <= n; k++) {
+        const pr = per === 'T' ? 'T' + k : per === 'M' ? periodeM(k) : periodeS(k), m = M.get(pr);
+        if (per === 'S' && !m) continue;
+        pts.push({ x: (per === 'T' ? 'T' + k : per === 'M' ? MOIS[k - 1].slice(0, 4) + '.' : 'S' + k) + ' ' + an, y: m ? +m.valeur : null, inf: m ? !!+m.inf : false });
+      }
+    }
+    return pts;
+  }
+  /* commentaires d'évolution : une phrase par série (N comparé à N-1) et phrases des calculs complémentaires */
+  function commentaires(ctx, R, Rp, points) {
+    const N = +ctx.annee, out = [];
+    for (const c of comparer(ctx, N)) if (c.a) out.push({ type: 'evolution', serie: c.id, groupe: c.id.split('.')[0], texte: `${c.l} : ${supTxt(fmtVI(c.a, c.f))} ${c.u} en ${N}, ${c.texte}${c.facteur !== null && !c.a.inf ? ` — facteur ${fmtDec(c.facteur, 2)}` : ''}.` });
+    for (const id of ['ISIS.bq', 'DC.bq', 'DC.h3', 'CAP.h3', 'CAP.ratio', 'OSIRIS.vol', 'ISIS.vol']) {
+      const p = plage(ctx, id, N); if (!p || p.n < 2) continue; const s = SERIE[id];
+      out.push({ type: 'plage', serie: id, groupe: id.split('.')[0], texte: `${s.l} — de ${p.de} à ${p.a} : entre ${supTxt(fmtNb(p.min.v, s.f))} ${s.u} (${p.min.annee}) et ${supTxt(fmtNb(p.max.v, s.f))} ${s.u} (${p.max.annee}), moyenne ${supTxt(fmtNb(p.moy, s.f))} ${s.u}.` });
+    }
+    const tc = tendanceMensuelle(ctx, 'CAP.mois', N);
+    if (tc) out.push({ type: 'tendance', serie: 'CAP.mois', groupe: 'CAP', texte: `Capacités ${N} : ${tc.pente < 0 ? 'baisse' : 'hausse'} de ${supTxt(fmtSci(Math.abs(tc.pente)))} Bq/L par mois (${tc.variationAnnuelle === null ? '' : pctTxt(tc.variationAnnuelle) + ' sur 12 mois'}), profil ${tc.lineaire ? 'linéaire' : 'non linéaire'} (R² = ${fmtDec(tc.r2, 3, true)}).` });
+    const th = tendanceMensuelle(ctx, 'HDC.mois', N);
+    if (th) out.push({ type: 'tendance', serie: 'HDC.mois', groupe: 'DC', texte: `Drain sous canal (lundis) ${N} : tendance de ${th.pente < 0 ? '−' : '+'}${fmtNb(Math.abs(th.pente), 1)} Bq/L par mois (R² = ${fmtDec(th.r2, 3, true)}).` });
+    for (const k of ['DC', 'OSIRIS', 'ISIS']) {
+      const e = effetVolume(ctx, N, k); if (!e || !e.dA) continue;
+      const lib = { DC: 'au drain sous canal', OSIRIS: 'au vide annulaire (P1+P2+P3)', ISIS: 'à ISIS' }[k];
+      out.push({ type: 'effet', serie: k, groupe: k, texte: `Activité ³H ${lib} : ${e.dA < 0 ? 'baisse' : 'hausse'} de ${supTxt(fmtSci(Math.abs(e.dA)))} Bq entre ${N - 1} et ${N}, dont ${supTxt(fmtSci(e.effetVolume))} Bq dus au volume (${fmtNb(e.V0, 1)} → ${fmtNb(e.V1, 1)} m3) et ${supTxt(fmtSci(e.effetActivite))} Bq dus à l'activité volumique (${fmtNb(e.C0, 0)} → ${fmtNb(e.C1, 0)} Bq/L) ; effet principal : ${e.dominant}.` });
+    }
+    if (R) {
+      for (const a of atypiques(R)) out.push({ type: 'atypique', serie: a.point, groupe: a.point, texte: `Valeur atypique : ${a.libelle} ${a.periode} ${N} = ${fmtNb(a.v, a.v < 10 ? 1 : 0)} Bq/L, ${a.ratio > 1 ? fmtDec(a.ratio, 1) + ' fois plus' : fmtDec(1 / a.ratio, 1) + ' fois moins'} que la médiane des autres valeurs (${fmtNb(a.mediane, 0)} Bq/L) : à vérifier.` });
+      const secs = sansPrelevement(R, points).filter(x => x.sec);
+      if (secs.length) out.push({ type: 'secs', serie: '', groupe: 'EXT', texte: `Aucun prélèvement en ${N} (points secs) : ${secs.map(x => x.code).join(', ')}.` });
+      if (Rp) { const cp = comparerPoints(R, Rp).filter(x => x.pct !== null && x.groupe.startsWith('BARB')); if (cp.length) { const m = moy(cp.map(x => x.pct)); out.push({ type: 'points', serie: 'BARB', groupe: 'BARB', texte: `Barbacanes : ${cp.filter(x => x.pct < -0.05).length} point(s) en baisse, ${cp.filter(x => x.pct > 0.05).length} en hausse, ${cp.filter(x => Math.abs(x.pct) <= 0.05).length} stable(s) par rapport à ${N - 1} (variation moyenne ${m < 0 ? '−' : '+'}${pctTxt(m)}).` }); } }
+    }
+    return out;
+  }
+
+  /* ---------- Balises du modèle Word : {{N}}, {{N-1}}, {{DC.h3}}, {{DC.h3|N-1}}, {{evol DC.h3}}, {{pct DC.h3}}, … ---------- */
+  const BALISES = [
+    ['{{N}}', "année du bilan (aussi {{N-1}} … {{N-4}}, {{N+1}})"],
+    ['{{SERIE}}', "valeur de la série pour l'année N, ex. {{DC.h3}} → 465 ; {{SERIE|N-1}} pour une autre année"],
+    ['{{SERIE|kBq/L}}, {{SERIE|N-1|MBq}}', 'valeur convertie : kBq/L, MBq, kBq, GBq/m3, Bq/m3'],
+    ['{{evol SERIE}}', "« en diminution de 7 % (500 Bq/L l'année précédente) »"],
+    ['{{evolpct SERIE}}', '« en diminution de 7 % » ou « en augmentation de 12 % »'],
+    ['{{sens SERIE}}', '« augmentation », « diminution » ou « stable » (écart < 5 %)'],
+    ['{{pct SERIE}}', "écart relatif à N-1, en valeur absolue : « 7 % »"],
+    ['{{facteur SERIE}}', 'rapport N / N-1 : « 0,93 »'],
+    ['{{min5 SERIE}} {{max5 SERIE}}', 'minimum / maximum sur les 5 dernières années ({{an_min5 SERIE}}, {{an_max5 SERIE}} : années)'],
+    ['{{moy5 SERIE}}', 'moyenne sur les 5 dernières années'],
+    ['{{tendance CAP.mois}}', 'baisse ou hausse mensuelle des capacités (aussi HDC.mois), avec R²'],
+    ['{{effet DC}}', 'part du volume et de l’activité volumique dans l’évolution de l’activité rejetée (aussi OSIRIS, ISIS)'],
+    ['{{date}}', 'date du jour']
+  ];
+  function valeurBalise(tag, ctx) {
+    const t = String(tag).trim(), N = +ctx.annee;
+    let m = /^N([+-]\d)?$/.exec(t); if (m) return String(N + (m[1] ? +m[1] : 0));
+    if (t === 'date') return new Date().toLocaleDateString('fr-FR');
+    const an = x => { const q = /^N([+-]\d)?$/.exec(String(x || 'N').trim()); return q ? N + (q[1] ? +q[1] : 0) : +x || N; };
+    m = /^([A-Z0-9]+\.[a-z0-9]+(?:\.[A-Z]+)?)(?:\|(.+))?$/.exec(t);
+    if (m && (SERIE[m[1]] || SERIES_P[m[1]])) {
+      const parts = (m[2] || '').split('|').map(x => x.trim());
+      const pa = parts.find(x => /^N([+-]\d)?$/.test(x) || /^\d{4}$/.test(x)), per = parts.find(x => /^[TM]\d+$/.test(x)) || '', u = parts.find(x => UNITES[x]);
+      const o = valeurSerie(m[1], an(pa || 'N'), ctx, per); if (!o) return '—';
+      if (u) return (o.inf ? '< ' : '') + fmtNb(o.v / UNITES[u].div, UNITES[u].f);
+      return supTxtWord(fmtVI(o, SERIE[m[1]] ? SERIE[m[1]].f : 0));
+    }
+    m = /^(evol|evolpct|sens|pct|facteur|min5|max5|moy5|an_min5|an_max5|tendance|effet)\s+(\S+)$/.exec(t);
+    if (!m) return null;
+    const [, k, id] = m, s = SERIE[id];
+    if (k === 'tendance') { const x = tendanceMensuelle(ctx, id, N); if (!x) return '—'; return `${x.pente < 0 ? 'une baisse' : 'une hausse'} de ${fmtSci(Math.abs(x.pente))} Bq/L par mois (R² = ${fmtDec(x.r2, 2, true)})`; }
+    if (k === 'effet') { const e = effetVolume(ctx, N, id); if (!e) return '—'; return `${e.dA < 0 ? 'baisse' : 'hausse'} de ${fmtSci(Math.abs(e.dA))} Bq, dont ${fmtSci(e.effetVolume)} Bq dus au volume et ${fmtSci(e.effetActivite)} Bq dus à l’activité volumique`; }
+    if (!s) return null;
+    if (/5$/.test(k)) { const p = plage(ctx, id, N); if (!p) return '—'; return k === 'min5' ? fmtNb(p.min.v, s.f) : k === 'max5' ? fmtNb(p.max.v, s.f) : k === 'moy5' ? fmtNb(p.moy, s.f) : k === 'an_min5' ? String(p.min.annee) : String(p.max.annee); }
+    const a = valeurSerie(id, N, ctx), b = valeurSerie(id, N - 1, ctx);
+    if (!a) return '—';
+    if (k === 'evol') return evolution(a, b, s).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+/g, x => '^' + [...x].map(c => '⁰¹²³⁴⁵⁶⁷⁸⁹⁻'.indexOf(c) === 10 ? '-' : '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).join(''));
+    if (!b || !b.v) return '—';
+    const e = (a.v - b.v) / Math.abs(b.v);
+    if (k === 'evolpct') return Math.abs(e) < 0.005 ? 'stable' : `en ${e > 0 ? 'augmentation' : 'diminution'} de ${pctTxt(e)}`;
+    if (k === 'sens') return sensTxt(e);
+    if (k === 'pct') return pctTxt(e);
+    if (k === 'facteur') return fmtDec(a.v / b.v, 2, true);
+    return null;
+  }
+  const supTxtWord = s => s;
+  const UNITES = { 'MBq': { div: 1e6, f: 1 }, 'kBq': { div: 1e3, f: 1 }, 'kBq/L': { div: 1e3, f: 2 }, 'GBq/m3': { div: 1e6, f: 4 }, 'Bq/m3': { div: 1e-3, f: 0 } };   // dans Word, « ^7 » devient un exposant à l'écriture
+  function remplirBalises(texte, ctx, inconnues) {
+    return String(texte).replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (all, tag) => { const v = valeurBalise(tag, ctx); if (v === null) { if (inconnues) inconnues.add(tag); return all; } return v; });
+  }
+  const balisesDe = texte => [...String(texte).matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)].map(m => m[1]);
+
+  /* Repérage d'un tableau du rapport (modèle Word) : identifiant du tableau calculé correspondant */
+  function identifierTableau(legende, precedent, lignes) {
+    const leg = normTxt(legende), ent = normTxt((lignes || []).map(r => r.join(' ')).slice(0, 2).join(' ') + ' ' + (legende ? '' : precedent || ''));
+    if (/effluents liquides/.test(ent)) return 'C1';
+    if (/drain sous canal et des capacites/.test(ent) && !leg) return 'C2';
+    if (/^tableau 1\b/.test(leg) || /enceinte du reacteur/.test(leg)) return 'T1';
+    if (/annuelles en/.test(leg)) { if (/drain sous canal/.test(leg)) return 'T2'; if (/vide annulaire/.test(leg)) return 'T9'; if (/global isis/.test(leg)) return 'T12'; }
+    if (/prelevements trimestriels analyses par le larp/.test(leg)) return 'T3';
+    if (/eaux des capacites et le rapport/.test(leg)) return 'T4';
+    if (/drain sous canal et des capacites en/.test(leg)) return 'T5';
+    if (/puisards p1 p2 et p3/.test(leg)) return 'T6';
+    if (/au puisard p2/.test(leg)) return 'T7';
+    if (/au puisard p3/.test(leg)) return 'T8';
+    if (/trimestrielles en 3h des eaux des barbacanes/.test(leg)) return 'T10';
+    if (/pour les barbacanes/.test(leg)) return 'T11';
+    if (/au point n2/.test(leg)) return 'T13';
+    if (/au point c3/.test(leg)) return 'T14';
+    if (/points ra et re/.test(leg)) return 'T15';
+    if (/puisards de drainage/.test(leg) && /cinq dernieres/.test(leg)) return 'T16';
+    if (/forage f42/.test(leg) && /cinq dernieres/.test(leg)) return 'T17';
+    if (/precipitations des eaux de drainage/.test(leg)) return 'T18';
+    if (/prelevements internes/.test(leg)) return 'T19';
+    if (/prelevements externes/.test(leg)) return 'T20';
+    return null;
+  }
+  /* Repérage d'un graphique du rapport par son titre */
+  function identifierGraphique(titre) {
+    const t = normTxt(titre);
+    if (/drain sous canal/.test(t) && /niveau du drain/.test(t)) return 'G1';
+    if (/niveau des capacites/.test(t)) return 'G2';
+    if (/eaux d isis/.test(t) || (/global isis/.test(t) && /volumique/.test(t))) return 'G3';
+    if (/activite annuelle tritium/.test(t) && /isis/.test(t)) return 'G4';
+    if (/activite totale/.test(t) && /drain sous canal/.test(t)) return 'G5';
+    if (/volumes recueillis/.test(t) && /drain sous canal/.test(t)) return 'G6';
+    if (/activite volumique/.test(t) && /drain sous canal/.test(t)) return 'G7';
+    if (/eaux des capacites/.test(t) && /moyenne/.test(t)) return 'G8';
+    if (/rapport d activites/.test(t)) return 'G9';
+    return null;
+  }
+
+  /* données à écrire dans les graphiques d'un modèle Word : catégories (dates Excel des mois, années, « T1 2021 ») et valeurs */
+  function donneesGraphiquesWord(rap, R) {
+    const N = rap.annee, serie = (a, m) => Date.UTC(a, m, 1) / 86400000 + 25569, g = {};
+    for (const G of rap.graphiques) {
+      const mens = G.id === 'G1' || G.id === 'G2', trim = G.id === 'G3';
+      g[G.id] = { cats: mens ? MOIS.map((m, i) => serie(N, i)) : trim ? G.points.map(p => p.x) : G.points.map(p => +p.x), catsTxt: mens ? MOIS.map(m => m.slice(0, 4) + '.-' + String(N).slice(2)) : G.points.map(p => String(p.x)), series: { principal: G.points.map(p => p.y) } };
+    }
+    // G1 : comme dans le classeur, une valeur par mois (moyenne des lundis) sur un axe de dates
+    if (R && R.hdc && g.G1) Object.assign(g.G1.series, { bql: g.G1.series.principal, vol: R.hdc.mois.map(m => m.vol), bq: R.hdc.mois.map(m => m.bq) });
+    return g;
+  }
+  function valeursBalises(tags, ctx) { const o = {}; for (const t of tags) o[t] = valeurBalise(t, ctx); return o; }
+
   const Eaux = { MOIS, NUCL, NUCL_TXT, TRIM, LIB_TRIM, POINTS, GROUPES, ZONES, SERIES, SERIE, SERIES_P,
     num, pad, moy, somme, min, max, normPt, normTxt, dateIso, dateFr, semaine, trimestre, lundis, periodeT, periodeM, periodeS,
     calculer, valeurSerie, valeursAFiger, rapport, evolution, fmtSci, fmtDec, fmtNb, fmtVI, fmtSerie, supTxt,
-    grille, lireLarp, lireSaisieCsv, lireAncienBilan, xmlParse, texteW, tableauxWord, nombreRapport, lireWord, analyserLase, cleCap };
+    grille, lireLarp, lireSaisieCsv, lireAncienBilan, xmlParse, texteW, tableauxWord, nombreRapport, lireWord, analyserLase, cleCap,
+    comparer, plage, tendance, tendanceMensuelle, effetVolume, atypiques, mediane, sansPrelevement, comparerPoints, volumesDC, serieDetail, commentaires,
+    BALISES, UNITES, valeurBalise, derivee, donneesGraphiquesWord, valeursBalises, remplirBalises, balisesDe, identifierTableau, identifierGraphique };
   if (typeof module !== 'undefined' && module.exports) module.exports = Eaux; else root.Eaux = Eaux;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -32,13 +32,18 @@ Toutes les années sont dans la même base : plus de copie de classeur d'une ann
 | Saisie → Pluie & F42 | tableau 18 du rapport (n'existait pas dans le classeur) | résultats mensuels des précipitations et du forage F42 |
 | Imports → Résultats LARP | macro ThisWorkbook.ImporterResultats | fichiers Puisards / Anciens-Puisards / Trimestriel / Saisie_….csv, déplacement vers Exporte |
 | Imports → Anciens bilans | — | classeurs Excel et rapports Word des années passées |
-| Rapport | rédaction manuelle du rapport | tableaux, graphiques, phrases ; export Word, Excel, PDF ; « Enregistrer dans l'historique » (= Mise à jour graphiques) |
+| Rapport | rédaction manuelle du rapport | tableaux, graphiques, phrases ; **rapport Word complet produit depuis le modèle** ; export sélectif Word / Excel, PDF ; « Enregistrer dans l'historique » (= Mise à jour graphiques) |
+| Analyses | — | graphiques personnalisés (séries annuelles ou résultats d'un point, partagés), comparaisons N / année de référence et point par point, volumes DC relevés / lundis, plages sur 5 ans, tendances, effet volume / activité, valeurs atypiques, points secs, commentaires d'évolution |
 | Historiques sur 5 ans | tableaux récapitulatifs du classeur | séries annuelles et leur origine, corrections manuelles tracées |
 | Points de prélèvement | libellés et adresses de cellules des macros | points, zones des barbacanes, noms reconnus dans le feuillet 3H du LARP |
 
+## Modèle du rapport Word
+
+Le rapport Word publié d'une année est transformé en modèle (mode administrateur, écran Rapport) : ses valeurs et ses années deviennent des balises (`{{DC.h3}}`, `{{DC.h3|N-1}}`, `{{evolpct DC.h3}}`, `{{N}}`…), reconnues par leur valeur et par le point cité dans la phrase. Le bouton « Rapport Word N » remplace les balises, remplit les tableaux 1 à 20, la lettre et les données des graphiques 1 à 9 (liens vers l'ancien classeur Excel retirés), avec la mise en page d'origine. Le modèle est enregistré à côté de la base réseau (`Bilan_Eaux_modele_rapport.docx`) et peut être corrigé dans Word. Liste des balises : Aide › Modèle et balises.
+
 ## Origine des valeurs des historiques
 
-Pour chaque série et chaque année, la valeur retenue est, par ordre de priorité : la **correction manuelle** ; la **valeur publiée** (rapport Word repris, ou année enregistrée dans l'historique) ; la **valeur calculée** à partir des données de l'année ; la valeur **reprise d'un ancien classeur** (tableaux récapitulatifs).
+Pour chaque série et chaque année, la valeur retenue est, par ordre de priorité : la **correction manuelle** ; la **valeur publiée** (rapport Word repris, ou année enregistrée dans l'historique) ; la **valeur calculée** à partir des données de l'année ; la valeur **reprise d'un ancien classeur** (tableaux récapitulatifs) ; enfin la valeur **déduite** d'autres séries (total INB 40 = OSIRIS + ISIS, min / max / moyenne à partir des mois ou des trimestres).
 
 ## Contrôles ajoutés par rapport au classeur
 

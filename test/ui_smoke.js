@@ -98,6 +98,37 @@ const verif = (c, m) => { if (!c) throw new Error('ÉCHEC : ' + m); console.log(
   await mockSave(path.join(SORTIE, 'rapport.pdf')); await win.click('#r-pdf'); await win.waitForTimeout(2500);
   verif(fs.existsSync(path.join(SORTIE, 'rapport.pdf')), 'PDF');
 
+  // modèle Word : création depuis le rapport repris, génération du rapport 2026
+  await go('rapport'); await win.waitForSelector('#r-modele #m-creer');
+  await mockOpen(DOC); await win.click('#m-creer'); await win.waitForSelector('.modal >> text=balise(s) posée(s)'); await shot('11b_modele_cree');
+  const nbBal = +(/(\d+) balise\(s\) posée/.exec(await win.textContent('.modal')) || [0, 0])[1];
+  verif(nbBal >= (reels ? 120 : 1) || !reels, 'modèle créé depuis le rapport Word (' + nbBal + ' balises)');
+  await win.click('.modal .btn.pri'); await win.waitForSelector('#r-modele #m-tel');
+  await mockSave(path.join(SORTIE, 'Bilan_des_eaux_2026.docx')); await win.click('#r-mod'); await win.waitForSelector('.modal >> text=généré');
+  await shot('11c_rapport_genere'); await win.click('.modal .btn.pri');
+  const gen = fs.readFileSync(path.join(SORTIE, 'Bilan_des_eaux_2026.docx'));
+  verif(gen.length > 5000 && !/\{\{/.test(require('../src/main/zip').ouvrir(gen, /^word\/document\.xml$/)['word/document.xml'].toString()), 'rapport 2026 généré depuis le modèle (aucune balise restante)');
+  // export sélectif
+  await win.click('#r-exp'); await win.waitForSelector('.modal .exp-opts');
+  await win.uncheck('.modal [data-k=tableaux]'); await win.uncheck('.modal [data-k=graphiques]');
+  await mockSave(path.join(SORTIE, 'export.docx')); await win.click('.modal .btn.pri'); await win.waitForTimeout(2500);
+  verif(fs.existsSync(path.join(SORTIE, 'export.docx')), 'export Word : commentaires et calculs complémentaires');
+  await win.click('#r-exp'); await win.waitForSelector('.modal .exp-opts'); await win.selectOption('.modal #ex-fmt', 'xlsx');
+  await mockSave(path.join(SORTIE, 'export.xlsx')); await win.click('.modal .btn.pri'); await win.waitForTimeout(2000);
+  verif(fs.existsSync(path.join(SORTIE, 'export.xlsx')), 'export Excel sélectif');
+
+  // analyses : graphique personnalisé, comparaisons, calculs, commentaires
+  await go('analyses', { tab: 'graphiques' }); await win.waitForSelector('#g-new');
+  await win.click('#g-new'); await win.waitForSelector('.modal #g-t');
+  await win.fill('.modal #g-t', 'Drain sous canal et capacités'); await win.check('.modal .an-series input[value="CAP.h3"]');
+  await win.click('.modal .btn.pri'); await win.waitForSelector('.an-grid .card.graph svg'); await shot('17_analyses_graphique');
+  verif(await win.evaluate(async () => (await api.getParam('analyses')).graphiques[0].series.join()) === 'DC.h3,CAP.h3', 'graphique personnalisé enregistré (2 séries)');
+  await go('analyses', { tab: 'comparaisons' }); await win.waitForSelector('#a-ref'); await shot('18_analyses_comparaisons');
+  verif((await win.$$('table.rap tbody tr')).length > 20, 'comparaisons N / N-1');
+  await go('analyses', { tab: 'calculs' }); await win.waitForSelector('#pane .card'); await shot('19_analyses_calculs');
+  await go('analyses', { tab: 'commentaires' }); await win.waitForSelector('#pane .card'); await shot('20_analyses_commentaires');
+  verif((await win.$$('ul.comm li')).length > 5, 'commentaires d\'évolution');
+
   // historiques : correction manuelle, enregistrement de l'année
   await go('recap'); await win.waitForSelector('table.recap'); await shot('12_historiques');
   await win.click('td[data-s="PF.moy"][data-a="2024"]'); await win.waitForSelector('.modal #hs-v');

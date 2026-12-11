@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('api', {
   openDir: inv('dialog:openDir'), readExcel: inv('excel:read'), writeExcel: inv('excel:write'),
   lotEcrire: inv('lot:ecrire'), larpScan: inv('larp:scan'), larpImporter: inv('larp:importer'), larpFichiers: inv('larp:fichiers'),
   importLire: inv('import:lire'), importAppliquer: inv('import:appliquer'), csvLire: inv('csv:lire'), rapportDocx: inv('rapport:docx'),
+  modeleEtat: inv('modele:etat'), modeleCreer: inv('modele:creer'), modeleRemplacer: inv('modele:remplacer'), modeleTelecharger: inv('modele:telecharger'), modeleGenerer: inv('modele:generer'),
   savePdf: inv('pdf:save'), print: inv('print'), existe: inv('fichier:existe'),
   openPath: inv('shell:open'), showItem: inv('shell:showItem'),
   exportDb: inv('db:exportCopy'), importDb: inv('db:importMerge'), setLogo: inv('logo:set'),

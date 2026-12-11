@@ -1,7 +1,7 @@
 /* Historiques sur 5 ans (tableaux récapitulatifs de l'ancien classeur et du rapport) : une ligne par série, une colonne par année.
    Origine de chaque valeur : corrigée à la main, publiée (rapport Word repris ou historique enregistré), calculée, reprise d'un classeur. */
 'use strict';
-const SRC = { manuel: ['Corrigée à la main', 'src-man'], publie: ['Publiée (rapport ou historique enregistré)', 'src-pub'], calcul: ['Calculée à partir des données de l\'année', 'src-cal'], repris: ['Reprise d\'un ancien classeur', 'src-rep'] };
+const SRC = { manuel: ['Corrigée à la main', 'src-man'], publie: ['Publiée (rapport ou historique enregistré)', 'src-pub'], calcul: ['Calculée à partir des données de l\'année', 'src-cal'], repris: ['Reprise d\'un ancien classeur', 'src-rep'], derive: ['Déduite d\'autres séries (somme, min/max des mois…)', 'src-der'] };
 App.route('recap', {
   title: 'Historiques sur 5 ans', sub: () => 'Séries annuelles du rapport — bilan ' + Data.annee,
   async render(v, p) {

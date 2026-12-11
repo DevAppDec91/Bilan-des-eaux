@@ -27,8 +27,9 @@ App.route('rapport', {
     await Data.chargerPlage(N, 5);
     const rap = Eaux.rapport(Data.ctx(N));
     v.innerHTML = `<div class="wrap">
-      <div class="bar">${App.selAnnee()}<span class="sp"></span><button class="btn" id="r-fig" title="Enregistrer les valeurs calculées de l'année dans l'historique">📌 Enregistrer ${N} dans l'historique</button><button class="btn" id="r-xls">Excel</button><button class="btn" id="r-pdf">PDF</button><button class="btn pri" id="r-docx">Document Word</button></div>
+      <div class="bar">${App.selAnnee()}<span class="sp"></span><button class="btn" id="r-fig" title="Enregistrer les valeurs calculées de l'année dans l'historique">📌 Enregistrer ${N} dans l'historique</button><button class="btn" id="r-exp" title="Choisir les tableaux, graphiques, commentaires et calculs à exporter">Exporter…</button><button class="btn" id="r-xls">Excel</button><button class="btn" id="r-pdf">PDF</button><button class="btn" id="r-docx">Tableaux en Word</button><button class="btn pri" id="r-mod" title="Rapport complet à partir du modèle Word">📝 Rapport Word ${N}</button></div>
       <ul class="alerts"><li>Colonnes ${N - 4} à ${N - 1} : valeurs publiées (rapports Word repris ou historique enregistré), à défaut calculées à partir des données de l'année ou reprises des anciens classeurs. Détail et corrections : écran <a href="#" id="r-recap">Historiques sur 5 ans</a>.</li></ul>
+      <div class="card" id="r-modele"><h3>Modèle du rapport Word</h3><div class="empty">…</div></div>
       <div class="card"><h3>Phrases chiffrées ${N}</h3>${rap.textes.length ? `<ul class="phrases">${rap.textes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<div class="empty">Aucune donnée pour ' + N + '.</div>'}</div>
       <h2 class="sec">Tableaux</h2>
       ${rap.tableaux.map(t => `<div class="card"><h3>${libTableau(t.id)} : ${esc(t.titre)}</h3>${htmlTableau(t)}</div>`).join('')}
@@ -37,6 +38,9 @@ App.route('rapport', {
     App.lierAnnee(v);
     $('#r-recap', v).onclick = e => { e.preventDefault(); App.go('recap'); };
     $('#r-fig', v).onclick = async () => { await figerAnnee(N); App.render(); };
+    $('#r-exp', v).onclick = () => Analyses.exporter(N);
+    carteModele($('#r-modele', v), N, rap);
+    $('#r-mod', v).onclick = () => genererRapport(N, rap, $('#r-mod', v));
     $('#r-pdf', v).onclick = () => UI.pdf(`<h1>Bilan des eaux ${N} — tableaux et graphiques</h1>${rap.tableaux.map(t => `<h3>${libTableau(t.id)} : ${esc(t.titre)}</h3>${htmlTableau(t)}`).join('')}${rap.graphiques.map(g => `<div class="pgraph">${Graph.svg(g)}<div class="small center">${libGraphique(g.id)} : ${esc(g.titre)}</div></div>`).join('')}`, `Bilan_des_eaux_${N}_tableaux.pdf`);
     $('#r-xls', v).onclick = async () => {
       const sheets = rap.tableaux.map(t => ({ name: libTableau(t.id).replace(/[—:]/g, '-').slice(0, 31), rows: [[libTableau(t.id) + ' : ' + t.titre], [], ...t.entetes.map(r => r.map(Eaux.supTxt)), ...t.lignes.map(r => r.map(Eaux.supTxt)), [], ...t.notes.map(n => [n])], cols: [44, 18, 14, 14, 14, 14, 14, 40] }));
@@ -58,7 +62,50 @@ App.route('rapport', {
         const r = await api.rapportDocx(`Bilan_des_eaux_${N}_tableaux_graphiques.docx`, { titre: `Bilan de la surveillance des venues d'eaux dans la zone d'OSIRIS – Année ${N}`, sousTitre: `Tableaux, graphiques et phrases chiffrées — généré le ${new Date().toLocaleDateString('fr-FR')} (Bilan des eaux ${App.version})`, blocs });
         if (r && r.ok) { UI.toast('Document Word enregistré.', 'ok'); api.openPath(r.chemin).catch(() => {}); }
       } catch (e) { UI.toast('Document Word impossible : ' + UI.errMsg(e), 'bad', 6000); }
-      finally { b.disabled = false; b.textContent = 'Document Word'; }
+      finally { b.disabled = false; b.textContent = 'Tableaux en Word'; }
     };
   }
 });
+
+/* ---------- Modèle Word : le rapport d'une année dont les valeurs sont remplacées par des balises {{…}} ---------- */
+function htmlRapportModele(r) {
+  return `<p>${r.balises} balise(s) posée(s) dans ${r.paragraphes.length} paragraphe(s) (rapport ${r.annee}). Les tableaux et graphiques reconnus sont remplis directement.</p>
+    ${r.ambigus.length ? `<h4>Valeurs laissées telles quelles (${r.ambigus.length}) — à vérifier dans Word</h4><ul class="small">${r.ambigus.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
+    <details><summary>Paragraphes balisés</summary>${r.paragraphes.map(p => `<div class="small" style="margin:8px 0;border-left:3px solid var(--line);padding-left:8px"><div class="muted">${esc(p.avant)}</div><div>${esc(p.apres)}</div></div>`).join('')}</details>
+    <p class="small muted">Pour corriger : « Télécharger le modèle », modifier les balises dans Word (liste : Aide › Modèle et balises), puis « Remplacer le modèle ».</p>`;
+}
+async function carteModele(el, N, rap) {
+  let e; try { e = await api.modeleEtat(); } catch (x) { el.innerHTML = `<h3>Modèle du rapport Word</h3><div class="empty">${esc(UI.errMsg(x))}</div>`; return; }
+  const m = e.meta || {};
+  el.innerHTML = `<h3>Modèle du rapport Word</h3>${e.present
+    ? `<p>Modèle ${m.origine ? 'issu de <b>' + esc(m.origine) + '</b>' : ''} ${m.date ? '(' + esc(m.type || '') + ' le ' + UI.dateTime(m.date) + (m.auteur ? ' par ' + esc(m.auteur) : '') + ')' : ''} — ${e.balises.length} balise(s) différente(s)${e.partage ? ', partagé à côté de la base réseau' : ', enregistré sur ce poste'}.</p>`
+    : `<p class="muted">Aucun modèle. Un administrateur crée le modèle à partir du dernier rapport Word publié : les valeurs de l'année deviennent des balises ({{DC.h3}}, {{DC.h3|N-1}}, {{evolpct DC.h3}}…), les tableaux et graphiques sont reconnus. Le bouton « Rapport Word » produit ensuite le rapport de n'importe quelle année avec la mise en page d'origine.</p>`}
+    <div class="bar"><button class="btn" id="m-creer" title="Mode administrateur">🔑 Créer depuis un rapport Word…</button>${e.present ? '<button class="btn" id="m-tel">Télécharger le modèle</button><button class="btn" id="m-rem" title="Mode administrateur">🔑 Remplacer le modèle…</button>' : ''}</div>`;
+  $('#m-creer', el).onclick = async () => {
+    try { const r = await api.modeleCreer(); if (!r) return; UI.modal({ title: 'Modèle créé', wide: true, body: htmlRapportModele(r.rapport), buttons: [{ label: 'OK', cls: 'pri' }] }); carteModele(el, N, rap); }
+    catch (x) { UI.toast('Création du modèle impossible : ' + UI.errMsg(x), 'bad', 7000); }
+  };
+  if (!e.present) return;
+  $('#m-tel', el).onclick = async () => { try { const r = await api.modeleTelecharger(); if (r) UI.toast('Modèle enregistré : ' + r.chemin, 'ok', 5000); } catch (x) { UI.toast(UI.errMsg(x), 'bad'); } };
+  $('#m-rem', el).onclick = async () => { try { const r = await api.modeleRemplacer(); if (r) { UI.toast(`Modèle remplacé (${r.balises.length} balise(s)).`, 'ok'); carteModele(el, N, rap); } } catch (x) { UI.toast('Remplacement impossible : ' + UI.errMsg(x), 'bad', 7000); } };
+}
+async function genererRapport(N, rap, b) {
+  b.disabled = true; const t = b.textContent; b.textContent = 'Préparation…';
+  try {
+    const e = await api.modeleEtat();
+    if (!e.present) { UI.info('Modèle du rapport', 'Aucun modèle : un administrateur doit d\'abord le créer à partir d\'un rapport Word publié (carte « Modèle du rapport Word »).'); return; }
+    const ctx = Data.ctx(N), R = Data.calc(N);
+    const donnees = { annee: N, ans: rap.ans, tableaux: rap.tableaux, graphiques: Eaux.donneesGraphiquesWord(rap, R), balises: Eaux.valeursBalises(e.balises, ctx) };
+    const vides = Object.entries(donnees.balises).filter(([, v]) => v === '—' || v === '' || v === null).map(([k]) => k);
+    const r = await api.modeleGenerer(`Bilan_des_eaux_${N}.docx`, donnees);
+    if (r && r.ok) {
+      api.openPath(r.chemin).catch(() => {});
+      const inc = r.rapport.balisesInconnues || [];
+      UI.info(`Rapport ${N} généré`, `<p>Enregistré : ${esc(r.chemin)}</p><p>${r.rapport.tableaux.length} tableau(x) et ${r.rapport.graphiques.length} graphique(s) remplis${r.rapport.liensRetires ? ` ; ${r.rapport.liensRetires} lien(s) des graphiques vers l'ancien classeur Excel retiré(s) (les valeurs sont dans le document)` : ''}.</p>
+        ${vides.length ? `<p><b>${vides.length} valeur(s) sans donnée</b> (affichées « — ») : ${vides.slice(0, 40).map(esc).join(', ')}${vides.length > 40 ? '…' : ''}</p>` : ''}
+        ${inc.length ? `<p><b>Balises inconnues</b> : ${inc.map(esc).join(', ')}</p>` : ''}
+        <p class="small muted">Les phrases de commentaire du rapport d'origine (causes, explications) sont reprises telles quelles : à relire. Les commentaires d'évolution calculés sont dans Analyses › Commentaires.</p>`);
+    }
+  } catch (x) { UI.toast('Rapport impossible : ' + UI.errMsg(x), 'bad', 7000); }
+  finally { b.disabled = false; b.textContent = t; }
+}
