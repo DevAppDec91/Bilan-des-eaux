@@ -81,11 +81,11 @@ function executer(e, opts) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eaux-ro-')), net = path.join(dir, 'reseau.sqlite');
     const A = new Store({ localPath: path.join(dir, 'a.sqlite'), deviceId: 'A', netPath: net, log: () => {} });
     await A.open();
-    A.save('installations', { nom: 'UN', ld_gamma: 50 });
+    A.save('mesures', { id: '2026|DC|T1|H3', annee: 2026, point: 'DC', periode: 'T1', nucl: 'H3', valeur: 409 });
     let s = await A.sync('test');
     const lect = f => { try { fs.accessSync(f, fs.constants.W_OK); return false; } catch (e) { return true; } };
     ok(s.ok && lect(net), 'base réseau créée en lecture seule');
-    A.save('installations', { nom: 'DEUX', ld_gamma: 50 }); A.flush();
+    A.save('mesures', { id: '2026|DC|T2|H3', annee: 2026, point: 'DC', periode: 'T2', nucl: 'H3', valeur: 429 }); A.flush();
     s = await A.sync('test');
     ok(s.ok && s.envoyees >= 1 && lect(net) && lect(path.join(dir, 'a.sqlite')), 'réécriture des bases réseau et locale malgré la lecture seule');
     let err = null; try { fs.writeFileSync(net, 'x'); } catch (e) { err = e.code; }
