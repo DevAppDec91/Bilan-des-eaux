@@ -8,7 +8,7 @@ function tableRapport(rap) {
 App.route('imports', {
   title: 'Imports', sub: () => 'Résultats LARP, anciens bilans Excel et Word',
   async render(v, p) {
-    const tabs = [['larp', 'Résultats LARP'], ['bilans', 'Anciens bilans (Excel, Word)'], ['journal', 'Journal']];
+    const tabs = [['larp', 'Résultats LARP'], ['bilans', 'Anciens bilans (Excel, Word)'], ['modele', 'Modèle du rapport Word'], ['journal', 'Journal']];
     const tab = tabs.some(([k]) => k === p.tab) ? p.tab : 'larp';
     if (tab !== p.tab) App.setParams({ tab });
     v.innerHTML = `<div class="wrap"><div class="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" data-ro-ok="1" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div><div id="pane"></div></div>`;
@@ -16,6 +16,12 @@ App.route('imports', {
     const pane = $('#pane', v);
     if (tab === 'larp') return impLarp(pane);
     if (tab === 'bilans') return impBilans(pane);
+    if (tab === 'modele') {
+      pane.innerHTML = `<div class="card" id="i-modele"><h3>Modèle du rapport Word</h3></div><div class="small muted">Le rapport complet de l'année se produit ensuite avec le bouton « 📝 Rapport Word » de l'écran <a href="#" id="i-rap">Rapport annuel</a>. Détail : Aide › Modèle et balises.</div>`;
+      $('#i-rap', pane).onclick = e => { e.preventDefault(); App.go('rapport'); };
+      await Data.chargerPlage(Data.annee, 5);
+      return carteModele($('#i-modele', pane), Data.annee, Eaux.rapport(Data.ctx(Data.annee)));
+    }
     const L = (await api.list('imports')).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
     pane.innerHTML = `<div class="card"><h3>Fichiers importés</h3>${UI.table([{ l: 'Date', f: r => UI.dateTime(r.updated_at) }, { l: 'Fichier', f: r => esc(r.fichier) }, { l: 'Type', k: 'type' }, { l: 'Année', k: 'annee' },
       { l: 'Résultat', f: r => `<span class="badge ${(STATUT[r.statut] || STATUT.erreur)[1]}">${(STATUT[r.statut] || STATUT.erreur)[0]}</span>` }, { l: 'Détail', f: r => esc(r.message) }, { l: 'Opérateur', k: 'operateur' }], L, { empty: 'Aucun import.' })}</div>`;

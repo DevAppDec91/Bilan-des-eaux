@@ -11,6 +11,10 @@
   const NUCL = { H3: '³H', A: 'α', B: 'β', CO60: '⁶⁰Co', CS137: '¹³⁷Cs', C14: '¹⁴C' };
   const NUCL_TXT = { H3: 'H-3', A: 'alpha', B: 'beta', CO60: 'Co-60', CS137: 'Cs-137', C14: 'C-14' };
   const TRIM = ['T1', 'T2', 'T3', 'T4'];
+  /* écart relatif en dessous duquel une évolution est dite « stable » (un seul seuil pour tous les textes ;
+     réglable dans Configuration → Dossiers → Paramètres du bilan) */
+  const SEUIL = { stable: 0.05 };
+  const estStable = e => Math.abs(e) < SEUIL.stable;
   const LIB_TRIM = { T1: 'T1 (avril-juin)', T2: 'T2 (juillet-septembre)', T3: 'T3 (octobre-décembre)', T4: 'T4 (janvier-mars N+1)' };
 
   /* ---------- outils ---------- */
@@ -391,7 +395,8 @@
      mensuelles (drain sous canal aux lundis, capacités) ou trimestrielles (global ISIS) des graphiques repris */
   function derivee(id, annee, ctx) {
     const S = (i, p) => valeurSerie(i, annee, ctx, p || '');
-    if (id === 'TOTAL.vol' || id === 'TOTAL.bq') { const k = id.split('.')[1], a = S('OSIRIS.' + k), b = S('ISIS.' + k); return a || b ? { v: (a ? a.v : 0) + (b ? b.v : 0), inf: false, src: (a || b).src === 'calcul' ? 'calcul' : 'derive' } : null; }
+    // total INB 40 : uniquement si OSIRIS et ISIS sont connus tous les deux (sinon ce ne serait pas un total)
+    if (id === 'TOTAL.vol' || id === 'TOTAL.bq') { const k = id.split('.')[1], a = S('OSIRIS.' + k), b = S('ISIS.' + k); return a && b ? { v: a.v + b.v, inf: false, src: a.src === 'calcul' && b.src === 'calcul' ? 'calcul' : 'derive' } : null; }
     const mens = (sp, n) => { const l = []; for (let k = 1; k <= n; k++) { const o = S(sp, n === 12 ? periodeM(k) : 'T' + k); if (o) l.push(o.v); } return l; };
     const st = (l, f) => l.length ? { v: f(l), inf: false, src: 'derive' } : null;
     if (/^HDC\.(min|max|moy)$/.test(id)) { const l = mens('HDC.mois', 12); return st(l, id.endsWith('min') ? x => Math.min(...x) : id.endsWith('max') ? x => Math.max(...x) : moy); }
@@ -445,7 +450,7 @@
     const c = (id, an, per) => fmtSerie(id, S(id, an, per));
     const cel = (id, an, conv) => { const o = S(id, an); if (!o) return ''; const f = SERIE[id].f; return conv ? fmtVI({ v: conv(o.v), inf: o.inf }, typeof conv.f === 'undefined' ? f : conv.f) : fmtVI(o, f); };
     const R = ctx.calc(N) || calculer({ annee: N });
-    const T = [];   // tableaux : { id, titre, entetes:[[..]], lignes:[[..]], notes:[] }
+    const T = [], alertes = [];   // tableaux : { id, titre, entetes:[[..]], lignes:[[..]], notes:[] }
     const tab5 = (id, titre, lignes, notes, entete) => T.push({ id, titre, entetes: [[entete || '', ...ANS.map(String)]], lignes, notes: notes || [] });
     const ligne = (lib, sid, conv) => [lib, ...ANS.map(a => cel(sid, a, conv))];
     const fx = (fn, f) => { fn.f = f; return fn; };
@@ -453,8 +458,11 @@
     T.push({ id: 'C1', titre: 'Activité tritium dans les effluents liquides', entetes: [['Années', '', ...ANS.map(String)]], lignes: [
       ['Osiris (Vide annulaire)', 'm3', ...ANS.map(a => cel('OSIRIS.vol', a))], ['', 'Bq', ...ANS.map(a => cel('OSIRIS.bq', a))],
       ['Isis', 'm3', ...ANS.map(a => cel('ISIS.vol', a))], ['', 'Bq', ...ANS.map(a => cel('ISIS.bq', a))],
-      ['Total', 'm3', ...ANS.map(a => { const x = S('OSIRIS.vol', a), y = S('ISIS.vol', a); return x || y ? fmtNb((x ? x.v : 0) + (y ? y.v : 0), 1) : ''; })],
-      ['', 'Bq', ...ANS.map(a => { const x = S('OSIRIS.bq', a), y = S('ISIS.bq', a); return x || y ? fmtSci((x ? x.v : 0) + (y ? y.v : 0)) : ''; })]], notes: [], fusion: [[0, 1], [2, 3], [4, 5]] });
+      ['Total', 'm3', ...ANS.map(a => cel('TOTAL.vol', a))], ['', 'Bq', ...ANS.map(a => cel('TOTAL.bq', a))]], notes: [], fusion: [[0, 1], [2, 3], [4, 5]] });
+    for (const a of ANS) for (const [k, l] of [['vol', 'volume'], ['bq', 'activité']]) {
+      const x = S('OSIRIS.' + k, a), y = S('ISIS.' + k, a);
+      if (!!x !== !!y) alertes.push(`Total INB 40 ${a} (${l}) non calculé : ${x ? 'ISIS' : 'OSIRIS'} sans valeur.`);
+    }
     T.push({ id: 'C2', titre: 'Activité tritium du drain sous canal et des capacités (Piscine Osiris)', entetes: [['Années', '', ...ANS.map(String)]], lignes: [
       ['Drain sous canal', 'Bq.m-3', ...ANS.map(a => cel('DC.h3', a, fx(v => v * 1000, 'sci')))], ['', 'm3', ...ANS.map(a => cel('DC.vol', a))], ['', 'Bq', ...ANS.map(a => cel('DC.bq', a))],
       ['Capacités', 'Bq.m-3', ...ANS.map(a => cel('CAP.h3', a, fx(v => v * 1000, 'sci')))],
@@ -532,7 +540,7 @@
       { id: 'G8', titre: 'Activité volumique moyenne H-3 dans les eaux des capacités (Bq/L)', type: 'ligne', unite: 'Bq/L', points: serie5('CAP.h3') },
       { id: 'G9', titre: "Rapport d'activités Drain sous canal / Capacités (%)", type: 'ligne', unite: '%', points: serie5('CAP.ratio') }
     ];
-    return { annee: N, ans: ANS, tableaux: T, graphiques: G, textes: textes(ctx, S, R) };
+    return { annee: N, ans: ANS, tableaux: T, graphiques: G, textes: textes(ctx, S, R), alertes };
   }
   /* observation automatique (comme la colonne « Observation » des tableaux 19 et 20) */
   function evolution(o, p, serie, lib) {
@@ -543,7 +551,7 @@
     if (o.inf && p.inf) return pre + 'inférieur aux seuils de décision, comme l’année précédente';
     const e = p.v ? (o.v - p.v) / p.v : 0;
     const prec = `(${p.inf ? '< ' : ''}${supTxt(fmtNb(p.v, f))} ${u} l’année précédente)`;
-    if (Math.abs(e) < 0.1) return `${pre}stable ${prec}`;
+    if (estStable(e)) return `${pre}stable ${prec}`;
     return `${pre}${e > 0 ? 'en augmentation' : 'en diminution'} de ${Math.round(Math.abs(e) * 100)} % ${prec}`;
   }
   /* Phrases chiffrées du rapport (à reprendre dans le texte) */
@@ -551,11 +559,10 @@
     const N = +ctx.annee, out = [];
     const v = (id, an = N) => S(id, an), f = (id, an = N) => { const o = v(id, an); return o ? supTxt(fmtSerie(id, o)) : '—'; };
     const comp = (id, lib, u) => { const a = v(id), b = v(id, N - 1); if (!a) return; const e = b && b.v ? (a.v - b.v) / b.v : null;
-      out.push(`${lib} : ${f(id)} ${u}${b ? `, ${e === null || Math.abs(e) < 0.05 ? 'stable' : e > 0 ? `en augmentation de ${Math.round(e * 100)} %` : `en diminution de ${Math.round(-e * 100)} %`} par rapport à ${N - 1} (${f(id, N - 1)} ${u})` : ''}.`); };
-    const vt = (v('OSIRIS.vol') ? v('OSIRIS.vol').v : 0) + (v('ISIS.vol') ? v('ISIS.vol').v : 0), vtp = (v('OSIRIS.vol', N - 1) ? v('OSIRIS.vol', N - 1).v : 0) + (v('ISIS.vol', N - 1) ? v('ISIS.vol', N - 1).v : 0);
-    if (vt) out.push(`Le volume des eaux recueillies sous l’INB 40 au cours de l’année ${N} est de ${fmtNb(vt, 1)} m3${vtp ? ` (${fmtNb(vtp, 1)} m3 l’année précédente)` : ''}.`);
-    const at = (v('OSIRIS.bq') ? v('OSIRIS.bq').v : 0) + (v('ISIS.bq') ? v('ISIS.bq').v : 0), atp = (v('OSIRIS.bq', N - 1) ? v('OSIRIS.bq', N - 1).v : 0) + (v('ISIS.bq', N - 1) ? v('ISIS.bq', N - 1).v : 0);
-    if (at) out.push(`L’activité totale rejetée en tritium est de ${supTxt(fmtSci(at))} Bq${atp ? ` (${supTxt(fmtSci(atp))} Bq l’année précédente)` : ''}.`);
+      out.push(`${lib} : ${f(id)} ${u}${b ? `, ${e === null || estStable(e) ? 'stable' : e > 0 ? `en augmentation de ${Math.round(e * 100)} %` : `en diminution de ${Math.round(-e * 100)} %`} par rapport à ${N - 1} (${f(id, N - 1)} ${u})` : ''}.`); };
+    const vt = v('TOTAL.vol'), vtp = v('TOTAL.vol', N - 1), at = v('TOTAL.bq'), atp = v('TOTAL.bq', N - 1);
+    if (vt) out.push(`Le volume des eaux recueillies sous l’INB 40 au cours de l’année ${N} est de ${fmtNb(vt.v, 1)} m3${vtp ? ` (${fmtNb(vtp.v, 1)} m3 l’année précédente)` : ''}.`);
+    if (at) out.push(`L’activité totale rejetée en tritium est de ${supTxt(fmtSci(at.v))} Bq${atp ? ` (${supTxt(fmtSci(atp.v))} Bq l’année précédente)` : ''}.`);
     comp('WS.vol', `Volume d’eau recueilli au joint water-stop en ${N}`, 'L');
     comp('WS.h3', 'Activité volumique moyenne en tritium au joint water-stop', 'Bq/L');
     if (R.hdc.moy !== null) out.push(`Drain sous canal (prélèvements du lundi, SPRE) : activité volumique moyenne mensuelle entre ${fmtNb(R.hdc.min, 0)} et ${fmtNb(R.hdc.max, 0)} Bq/L, moyenne annuelle ${fmtNb(R.hdc.moy, 0)} Bq/L (moyenne pondérée par les volumes : ${fmtNb(R.hdc.bqlPond, 0)} Bq/L).`);
@@ -977,9 +984,10 @@
     const d = xmlParse(xml), titre = normTxt(tous(d, 'a:t').map(t => t.k.join('')).join(''));
     const series = tous(d, 'c:ser').map(s => {
       const cache = (n) => { const e = tous(s, n)[0]; if (!e) return []; return tous(e, 'c:pt').map(p => ({ i: +p.a.idx, v: (tous(p, 'c:v')[0] || { k: [''] }).k.join('') })); };
+      const fc = tous(tous(s, 'c:val')[0] || tous(s, 'c:yVal')[0] || { k: [] }, 'c:formatCode')[0], pctFmt = !!fc && /%/.test(fc.k.join(''));
       const cat = cache('c:cat').length ? cache('c:cat') : cache('c:xVal'), vals = cache('c:val').length ? cache('c:val') : cache('c:yVal');
       const nom = normTxt((tous(s, 'c:tx')[0] ? tous(tous(s, 'c:tx')[0], 'c:v').map(v => v.k.join('')).join('') : ''));
-      return { nom, cat, vals };
+      return { nom, cat, vals, pctFmt };
     });
     const paires = s => s.vals.map(v => { const c = s.cat.find(x => x.i === v.i); return { c: c ? c.v : '', v: num(v.v) }; }).filter(p => p.v !== null);
     const an = c => { const x = num(c); return x && x > 1990 && x < 2100 ? x : null; };
@@ -994,7 +1002,7 @@
     else if (/volumes recueillis/.test(titre) && /drain sous canal/.test(titre)) { paires(s0).forEach(p => put('DC.vol', an(p.c), { v: p.v, inf: false })); fait = 'drain sous canal annuel (m3)'; }
     else if (/activite volumique/.test(titre) && /annuelle du drain sous canal/.test(titre)) { paires(s0).forEach(p => put('DC.h3', an(p.c), { v: p.v, inf: false })); fait = 'drain sous canal annuel (Bq/L)'; }
     else if (/eaux des capacites/.test(titre) && /moyenne/.test(titre)) { paires(s0).forEach(p => put('CAP.h3', an(p.c), { v: p.v, inf: false })); fait = 'capacités annuel'; }
-    else if (/rapport d activites/.test(titre)) { paires(s0).forEach(p => put('CAP.ratio', an(p.c), { v: p.v < 0.5 ? p.v * 100 : p.v, inf: false })); fait = 'rapport drain / capacités'; }
+    else if (/rapport d activites/.test(titre)) { paires(s0).forEach(p => put('CAP.ratio', an(p.c), { v: s0.pctFmt || p.v < 0.05 ? p.v * 100 : p.v, inf: false })); fait = 'rapport drain / capacités'; }
     if (fait) out.reconnus.push('graphique — ' + fait);
   }
 
@@ -1031,7 +1039,7 @@
      ANALYSES : comparaisons et calculs complémentaires (repris des commentaires du rapport Word)
      ====================================================================================== */
   const pctTxt = e => fmtDec(Math.abs(e) * 100, Math.abs(e) < 0.1 ? 1 : 0) + ' %';
-  const sensTxt = (e, seuil = 0.05) => e === null ? '' : Math.abs(e) < seuil ? 'stable' : e > 0 ? 'augmentation' : 'diminution';
+  const sensTxt = e => e === null ? '' : estStable(e) ? 'stable' : e > 0 ? 'augmentation' : 'diminution';
   /* comparaison de toutes les séries entre l'année N et une année de référence */
   function comparer(ctx, N, ref = N - 1) {
     return SERIES.map(s => {
@@ -1073,8 +1081,9 @@
     const V1 = g(ids[0], N), V0 = g(ids[0], N - 1);
     let C1 = g(ids[1], N), C0 = g(ids[1], N - 1);
     const A1 = g(ids[2], N), A0 = g(ids[2], N - 1);
-    if (C1 === null && A1 !== null && V1) C1 = A1 / V1 / 1000;
-    if (C0 === null && A0 !== null && V0) C0 = A0 / V0 / 1000;
+    // activité et volume connus : concentration moyenne = A / V, pour que la variation soit exactement A(N) − A(N-1)
+    if (A1 !== null && V1) C1 = A1 / V1 / 1000;
+    if (A0 !== null && V0) C0 = A0 / V0 / 1000;
     if ([V1, V0, C1, C0].some(x => x === null)) return null;
     const a1 = A1 !== null ? A1 : V1 * C1 * 1000, a0 = A0 !== null ? A0 : V0 * C0 * 1000;
     const eV = (V1 - V0) * (C0 + C1) / 2 * 1000, eC = (C1 - C0) * (V0 + V1) / 2 * 1000, dA = V1 * C1 * 1000 - V0 * C0 * 1000;
@@ -1104,7 +1113,8 @@
   }
   /* points sans prélèvement (secs) : trimestres sans résultat, « aucune venue d'eau » si aucun trimestre */
   function sansPrelevement(R, points) {
-    const pts = (points && points.length ? points : POINTS).filter(p => p.actif !== false && p.actif !== 0 && p.freq === 'T' && (p.nucls || []).includes('H3'));
+    // points dont l'absence n'est pas signalée (référentiel : « signaler » décoché, ex. RB, RC, RD, SV, SM, MC) : ignorés
+    const pts = (points && points.length ? points : POINTS).filter(p => p.actif !== false && p.actif !== 0 && p.freq === 'T' && (p.nucls || []).includes('H3') && p.signaler !== false && p.signaler !== 0);
     const val = c => {
       if (c === 'DC') return R.dc.t.map(x => x.m);
       if (R.puisards[c]) return R.puisards[c].t.map(x => x.m);
@@ -1182,7 +1192,7 @@
       for (const a of atypiques(R)) out.push({ type: 'atypique', serie: a.point, groupe: a.point, texte: `Valeur atypique : ${a.libelle} ${a.periode} ${N} = ${fmtNb(a.v, a.v < 10 ? 1 : 0)} Bq/L, ${a.ratio > 1 ? fmtDec(a.ratio, 1) + ' fois plus' : fmtDec(1 / a.ratio, 1) + ' fois moins'} que la médiane des autres valeurs (${fmtNb(a.mediane, 0)} Bq/L) : à vérifier.` });
       const secs = sansPrelevement(R, points).filter(x => x.sec);
       if (secs.length) out.push({ type: 'secs', serie: '', groupe: 'EXT', texte: `Aucun prélèvement en ${N} (points secs) : ${secs.map(x => x.code).join(', ')}.` });
-      if (Rp) { const cp = comparerPoints(R, Rp).filter(x => x.pct !== null && x.groupe.startsWith('BARB')); if (cp.length) { const m = moy(cp.map(x => x.pct)); out.push({ type: 'points', serie: 'BARB', groupe: 'BARB', texte: `Barbacanes : ${cp.filter(x => x.pct < -0.05).length} point(s) en baisse, ${cp.filter(x => x.pct > 0.05).length} en hausse, ${cp.filter(x => Math.abs(x.pct) <= 0.05).length} stable(s) par rapport à ${N - 1} (variation moyenne ${m < 0 ? '−' : '+'}${pctTxt(m)}).` }); } }
+      if (Rp) { const cp = comparerPoints(R, Rp).filter(x => x.pct !== null && x.groupe.startsWith('BARB')); if (cp.length) { const m = moy(cp.map(x => x.pct)); out.push({ type: 'points', serie: 'BARB', groupe: 'BARB', texte: `Barbacanes : ${cp.filter(x => x.pct < 0 && !estStable(x.pct)).length} point(s) en baisse, ${cp.filter(x => x.pct > 0 && !estStable(x.pct)).length} en hausse, ${cp.filter(x => estStable(x.pct)).length} stable(s) par rapport à ${N - 1} (variation moyenne ${m < 0 ? '−' : '+'}${pctTxt(m)}).` }); } }
     }
     return out;
   }
@@ -1193,8 +1203,8 @@
     ['{{SERIE}}', "valeur de la série pour l'année N, ex. {{DC.h3}} → 465 ; {{SERIE|N-1}} pour une autre année"],
     ['{{SERIE|kBq/L}}, {{SERIE|N-1|MBq}}', 'valeur convertie : kBq/L, MBq, kBq, GBq/m3, Bq/m3'],
     ['{{evol SERIE}}', "« en diminution de 7 % (500 Bq/L l'année précédente) »"],
-    ['{{evolpct SERIE}}', '« en diminution de 7 % » ou « en augmentation de 12 % »'],
-    ['{{sens SERIE}}', '« augmentation », « diminution » ou « stable » (écart < 5 %)'],
+    ['{{evolpct SERIE}}', '« en diminution de 7 % », « en augmentation de 12 % » ou « stable »'],
+    ['{{sens SERIE}}', '« augmentation », « diminution » ou « stable » (écart inférieur au seuil « stable », 5 % par défaut)'],
     ['{{pct SERIE}}', "écart relatif à N-1, en valeur absolue : « 7 % »"],
     ['{{facteur SERIE}}', 'rapport N / N-1 : « 0,93 »'],
     ['{{min5 SERIE}} {{max5 SERIE}}', 'minimum / maximum sur les 5 dernières années ({{an_min5 SERIE}}, {{an_max5 SERIE}} : années)'],
@@ -1208,7 +1218,7 @@
     let m = /^N([+-]\d)?$/.exec(t); if (m) return String(N + (m[1] ? +m[1] : 0));
     if (t === 'date') return new Date().toLocaleDateString('fr-FR');
     const an = x => { const q = /^N([+-]\d)?$/.exec(String(x || 'N').trim()); return q ? N + (q[1] ? +q[1] : 0) : +x || N; };
-    m = /^([A-Z0-9]+\.[a-z0-9]+(?:\.[A-Z]+)?)(?:\|(.+))?$/.exec(t);
+    m = /^([A-Z0-9]+\.[A-Za-z0-9]+(?:\.[A-Z]+)?)(?:\|(.+))?$/.exec(t);
     if (m && (SERIE[m[1]] || SERIES_P[m[1]])) {
       const parts = (m[2] || '').split('|').map(x => x.trim());
       const pa = parts.find(x => /^N([+-]\d)?$/.test(x) || /^\d{4}$/.test(x)), per = parts.find(x => /^[TM]\d+$/.test(x)) || '', u = parts.find(x => UNITES[x]);
@@ -1228,7 +1238,7 @@
     if (k === 'evol') return evolution(a, b, s).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+/g, x => '^' + [...x].map(c => '⁰¹²³⁴⁵⁶⁷⁸⁹⁻'.indexOf(c) === 10 ? '-' : '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).join(''));
     if (!b || !b.v) return '—';
     const e = (a.v - b.v) / Math.abs(b.v);
-    if (k === 'evolpct') return Math.abs(e) < 0.005 ? 'stable' : `en ${e > 0 ? 'augmentation' : 'diminution'} de ${pctTxt(e)}`;
+    if (k === 'evolpct') return estStable(e) ? 'stable' : `en ${e > 0 ? 'augmentation' : 'diminution'} de ${pctTxt(e)}`;
     if (k === 'sens') return sensTxt(e);
     if (k === 'pct') return pctTxt(e);
     if (k === 'facteur') return fmtDec(a.v / b.v, 2, true);
@@ -1286,7 +1296,7 @@
     const N = rap.annee, serie = (a, m) => Date.UTC(a, m, 1) / 86400000 + 25569, g = {};
     for (const G of rap.graphiques) {
       const mens = G.id === 'G1' || G.id === 'G2', trim = G.id === 'G3';
-      g[G.id] = { cats: mens ? MOIS.map((m, i) => serie(N, i)) : trim ? G.points.map(p => p.x) : G.points.map(p => +p.x), catsTxt: mens ? MOIS.map(m => m.slice(0, 4) + '.-' + String(N).slice(2)) : G.points.map(p => String(p.x)), series: { principal: G.points.map(p => p.y) } };
+      g[G.id] = { unite: G.unite, cats: mens ? MOIS.map((m, i) => serie(N, i)) : trim ? G.points.map(p => p.x) : G.points.map(p => +p.x), catsTxt: mens ? MOIS.map(m => m.slice(0, 4) + '.-' + String(N).slice(2)) : G.points.map(p => String(p.x)), series: { principal: G.points.map(p => p.y) } };
     }
     // G1 : comme dans le classeur, une valeur par mois (moyenne des lundis) sur un axe de dates
     if (R && R.hdc && g.G1) Object.assign(g.G1.series, { bql: g.G1.series.principal, vol: R.hdc.mois.map(m => m.vol), bq: R.hdc.mois.map(m => m.bq) });
@@ -1299,6 +1309,6 @@
     calculer, valeurSerie, valeursAFiger, rapport, evolution, fmtSci, fmtDec, fmtNb, fmtVI, fmtSerie, supTxt,
     grille, lireLarp, lireSaisieCsv, lireAncienBilan, xmlParse, texteW, tableauxWord, nombreRapport, lireWord, analyserLase, cleCap,
     comparer, plage, tendance, tendanceMensuelle, effetVolume, atypiques, mediane, sansPrelevement, comparerPoints, volumesDC, serieDetail, commentaires,
-    BALISES, UNITES, valeurBalise, derivee, donneesGraphiquesWord, valeursBalises, remplirBalises, balisesDe, identifierTableau, identifierGraphique };
+    SEUIL, estStable, BALISES, UNITES, valeurBalise, derivee, donneesGraphiquesWord, valeursBalises, remplirBalises, balisesDe, identifierTableau, identifierGraphique };
   if (typeof module !== 'undefined' && module.exports) module.exports = Eaux; else root.Eaux = Eaux;
 })(typeof window !== 'undefined' ? window : globalThis);

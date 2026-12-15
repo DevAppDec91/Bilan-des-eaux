@@ -34,7 +34,7 @@ async function detailSerie(id, an, per) {
   const s = Eaux.SERIE[id] || Eaux.SERIES_P[id] || { l: id, u: '' }, f = s.f === undefined ? 2 : s.f;
   const lr = Data.recap.filter(x => !x.deleted && x.serie === id && +x.annee === an && (x.periode || '') === per);
   const r = lr.find(x => !+x.manuel), rm = lr.find(x => +x.manuel);
-  await Data.charger(an);
+  await Data.charger(an - 1); await Data.charger(an);
   const R = Data.calc(an);
   let calc = null;
   if (R && R.aDonnees) { const x = per ? Eaux.SERIES_P[id] && Eaux.SERIES_P[id].get(R, +per.slice(1)) : Eaux.SERIE[id] && Eaux.SERIE[id].get(R); calc = x === null || x === undefined ? null : typeof x === 'object' ? x : { v: x, inf: false }; }

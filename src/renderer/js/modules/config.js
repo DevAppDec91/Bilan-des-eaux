@@ -25,7 +25,11 @@ const CHAMPS_DOSSIERS = [
 ];
 async function cfgDossiers(pane) {
   const s = Object.assign({ deplacer: true, auto: false }, await api.getParam('dossiers', {}));
-  pane.innerHTML = `<div class="card"><h3>Import des résultats LARP</h3>${UI.form(CHAMPS_DOSSIERS, s)}
+  const pb = Object.assign({ stable: 5 }, await api.getParam('bilan_params', {}));
+  pane.innerHTML = `<div class="card"><h3>Paramètres du bilan</h3><div class="form"><label class="fld"><span class="lbl">Seuil « stable » (%)</span><input id="b-stable" type="number" min="0" max="50" step="0.5" value="${+pb.stable}"></label></div>
+    <div class="small muted">Écart avec l'année précédente en dessous duquel une évolution est dite « stable » : colonnes Observation des tableaux 19 et 20, phrases chiffrées, comparaisons, commentaires d'évolution, balises {{sens}} et {{evolpct}} du modèle Word.</div>
+    <div class="bar" style="margin:10px 0 0"><span class="sp"></span><button class="btn pri" id="b-save">Enregistrer</button></div></div>
+    <div class="card"><h3>Import des résultats LARP</h3>${UI.form(CHAMPS_DOSSIERS, s)}
     <div class="bar" style="margin:14px 0 0"><button class="btn" id="d-test" data-ro-ok="1">Tester les dossiers</button><span id="d-res"></span><span class="sp"></span><button class="btn pri" id="d-save">Enregistrer</button></div></div>`;
   UI.bind(pane);
   $('#d-test', pane).onclick = async () => {
@@ -35,6 +39,11 @@ async function cfgDossiers(pane) {
   };
   $('#d-save', pane).onclick = async () => {
     try { await api.setParam('dossiers', Object.assign({}, s, UI.read(pane, CHAMPS_DOSSIERS))); UI.toast('Dossiers enregistrés.', 'ok'); } catch (e) { UI.toast(UI.errMsg(e), 'bad'); }
+  };
+  $('#b-save', pane).onclick = async () => {
+    const v = Eaux.num($('#b-stable', pane).value);
+    if (v === null || v < 0 || v > 50) { UI.toast('Seuil entre 0 et 50 %.', 'bad'); return; }
+    try { await api.setParam('bilan_params', Object.assign({}, pb, { stable: v })); Eaux.SEUIL.stable = v / 100; Data.calcs.clear(); UI.toast('Seuil « stable » : ' + v + ' %.', 'ok'); } catch (e) { UI.toast(UI.errMsg(e), 'bad'); }
   };
   App._cfgPaint = null;
 }

@@ -9,7 +9,8 @@ const E = require('../shared/eaux');
 
 /* ---------- XML : sérialisation, recherche, copie ---------- */
 const escT = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const escA = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+// retours à la ligne et tabulations des attributs ré-encodés (ex. o:gfxdata des formes VML des pieds de page), sinon ils deviennent des espaces
+const escA = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;').replace(/\n/g, '&#xA;').replace(/\r/g, '&#xD;').replace(/\t/g, '&#x9;');
 function ser(el) {
   if (typeof el === 'string') return escT(el);
   if (el.n === '#root') return el.k.map(ser).join('');
@@ -249,8 +250,12 @@ function ecrireCellule(tc, texte) {
   const t = { n: 'w:t', a: {}, k: [] }; fixeTexte(t, String(texte ?? '')); r.k.push(t); p.k.push(r);
   exposants(p);
 }
+/* renvoie false (tableau non reconnu) ou { ecart } : ecart = null si le modèle a autant de lignes que le tableau calculé ;
+   sinon { modele, appli } — les lignes en trop du modèle sont vidées (jamais de valeurs d'une autre année) */
 function remplirTableau(tbl, t, ans) {
   const L = lignesLogiques(tbl); if (!L.length) return false;
+  const vider = rows => rows.forEach(row => row.forEach((c, j) => { if (j > 0 && !c.suite && /\d/.test(c.texte)) ecrireCellule(c.tc, ''); }));
+  const bilan = n => ({ ecart: n === t.lignes.length ? null : { modele: n, appli: t.lignes.length } });
   const hdr = L.findIndex(r => r.filter(c => /^(19|20)\d\d$/.test(c.texte.trim())).length >= 3);
   const ecrire = (row, col, v) => { const c = row.find(x => x.col === col); if (c && !c.suite) ecrireCellule(c.tc, v); };
   if (hdr >= 0 && /^(C1|C2|T1|T2|T3|T4|T6|T7|T8|T9|T11|T12|T13|T14|T15|T16|T17)$/.test(t.id)) {
@@ -261,13 +266,16 @@ function remplirTableau(tbl, t, ans) {
       if (nous.length === 3 && t.id === 'T1') { const c = row.find(x => x.col <= cols[0] && x.col + x.span > cols[0]); if (c && !c.suite) ecrireCellule(c.tc, nous[2]); cols.slice(1).forEach(cc => { const d = row.find(x => x.col === cc); if (d && !d.suite) ecrireCellule(d.tc, ''); }); return; }
       cols.forEach((c, k) => ecrire(row, c, nous[nous.length - cols.length + k] ?? ''));
     });
-    return true;
+    const donnees = L.slice(hdr + 1);
+    if (donnees.length > t.lignes.length) donnees.slice(t.lignes.length).forEach(row => row.filter(c => cols.includes(c.col)).forEach(c => { if (!c.suite) ecrireCellule(c.tc, ''); }));
+    return bilan(donnees.length);
   }
   const premiere = { T5: 1, T10: 1, T18: 2, T19: 2, T20: 1 }[t.id];
   if (premiere === undefined) return false;
-  const debut = t.entetes.length;
-  L.slice(debut).forEach((row, i) => { const nous = t.lignes[i]; if (!nous) return; for (let j = premiere; j < nous.length; j++) ecrire(row, j, nous[j]); });
-  return true;
+  const debut = t.entetes.length, donnees = L.slice(debut);
+  donnees.forEach((row, i) => { const nous = t.lignes[i]; if (!nous) return; for (let j = premiere; j < nous.length; j++) ecrire(row, j, nous[j]); });
+  if (donnees.length > t.lignes.length) vider(donnees.slice(t.lignes.length));
+  return bilan(donnees.length);
 }
 function remplacerBalises(p, valeurs, inconnues) {
   let sg = segments(p); if (!sg.texte.includes('{{')) return false;
@@ -290,6 +298,8 @@ function majCache(cache, valeurs) {   // c:numCache / c:strCache
   valeurs.forEach((v, i) => { if (v === null || v === undefined || v === '') return; cache.k.push({ n: 'c:pt', a: fmtPt ? { idx: String(i), formatCode: fmtPt } : { idx: String(i) }, k: [{ n: 'c:v', a: {}, k: [String(v)] }] }); });
 }
 function remplirGraphique(root, g) {
+  // série en % (rapport drain / capacités) dans un graphique au format pourcentage : Excel attend une fraction (0,76 % = 0,0076)
+  const fraction = (cache, vals) => { const fc = enfant(cache, 'c:formatCode'); return g.unite === '%' && fc && /%/.test(texteDe(fc)) ? vals.map(v => typeof v === 'number' ? v / 100 : v) : vals; };
   // les bornes fixes de l'axe des valeurs (400-650 Bq/L en 2025) ne conviennent plus aux nouvelles valeurs : échelle automatique
   for (const sc of tous(root, 'c:scaling')) sc.k = sc.k.filter(x => !x || (x.n !== 'c:min' && x.n !== 'c:max'));
   for (const ser of tous(root, 'c:ser')) {
@@ -297,7 +307,7 @@ function remplirGraphique(root, g) {
     const vals = /volumique/.test(nom) && g.series.bql ? g.series.bql : /volume/.test(nom) && g.series.vol ? g.series.vol : /activit/.test(nom) && g.series.bq ? g.series.bq : g.series.principal;
     for (const [bloc, data, txt] of [['c:cat', g.cats, g.catsTxt], ['c:xVal', g.cats, g.catsTxt], ['c:val', vals], ['c:yVal', vals]]) {
       const b = enfant(ser, bloc); if (!b || !data) continue;
-      for (const c of tous(b, 'c:numCache')) majCache(c, data.map(v => typeof v === 'number' ? v : null));
+      for (const c of tous(b, 'c:numCache')) majCache(c, (bloc === 'c:val' || bloc === 'c:yVal' ? fraction(c, data) : data).map(v => typeof v === 'number' ? v : null));
       for (const c of tous(b, 'c:strCache')) majCache(c, txt || data.map(String));
     }
   }
@@ -306,7 +316,7 @@ function remplirGraphique(root, g) {
   if (cs) cs.k = cs.k.filter(x => !(typeof x === 'object' && x.n === 'c:externalData'));
 }
 function generer(modele, donnees) {
-  const f = zip.ouvrir(modele), inconnues = new Set(), rapport = { tableaux: [], graphiques: [], liensRetires: 0 };
+  const f = zip.ouvrir(modele), inconnues = new Set(), rapport = { tableaux: [], graphiques: [], liensRetires: 0, ecartsLignes: [] };
   const T = new Map(donnees.tableaux.map(t => [t.id, t]));
   for (const k of Object.keys(f).filter(x => /^word\/(document|header\d*|footer\d*)\.xml$/.test(x))) {
     const root = E.xmlParse(f[k].toString('utf8'));
@@ -319,7 +329,8 @@ function generer(modele, donnees) {
         if (el.n !== 'w:tbl') continue;
         const lignes = lignesLogiques(el).map(r => r.map(c => c.texte));
         const id = E.identifierTableau(legende, precedent, lignes);
-        if (id && T.has(id) && remplirTableau(el, T.get(id), donnees.ans)) rapport.tableaux.push(id);
+        const r = id && T.has(id) ? remplirTableau(el, T.get(id), donnees.ans) : false;
+        if (r) { rapport.tableaux.push(id); if (r.ecart) rapport.ecartsLignes.push(Object.assign({ id }, r.ecart)); }
         legende = ''; precedent = '';
       }
     }
@@ -344,4 +355,11 @@ function generer(modele, donnees) {
   rapport.balisesInconnues = [...inconnues];
   return { buf: zip.creer(Object.entries(f).map(([nom, data]) => ({ nom, data }))), rapport };
 }
-module.exports = { creer, generer, balises, ser, serDoc };
+/* balises d'une partie XML (en-tête, pied de page) remplacées par leurs valeurs */
+function remplacerBalisesXml(xml, valeurs) {
+  if (!xml.includes('{{')) return xml;
+  const root = E.xmlParse(xml), inconnues = new Set();
+  for (const p of tous(root, 'w:p')) remplacerBalises(p, valeurs || {}, inconnues);
+  return serDoc(root);
+}
+module.exports = { creer, generer, balises, ser, serDoc, remplacerBalisesXml };

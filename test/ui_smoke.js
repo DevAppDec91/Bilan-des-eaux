@@ -99,6 +99,8 @@ const verif = (c, m) => { if (!c) throw new Error('ÉCHEC : ' + m); console.log(
   verif(fs.existsSync(path.join(SORTIE, 'rapport.pdf')), 'PDF');
 
   // modèle Word : création depuis le rapport repris, génération du rapport 2026
+  await go('imports', { tab: 'modele' }); await win.waitForSelector('#i-modele #m-creer'); await shot('11a_onglet_modele');
+  verif(/Modèle du rapport Word/.test(await win.textContent('.tabs')), 'onglet « Modèle du rapport Word » des imports');
   await go('rapport'); await win.waitForSelector('#r-modele #m-creer');
   await mockOpen(DOC); await win.click('#m-creer'); await win.waitForSelector('.modal >> text=balise(s) posée(s)'); await shot('11b_modele_cree');
   const nbBal = +(/(\d+) balise\(s\) posée/.exec(await win.textContent('.modal')) || [0, 0])[1];

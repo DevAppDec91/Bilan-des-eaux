@@ -59,6 +59,10 @@ const Analyses = {
     return T;
   },
 
+  /* valeurs des balises du modèle Word (en-têtes et pieds de page des exports mis en page comme le rapport) */
+  async balisesModele(N) {
+    try { const e = await api.modeleEtat(); return e.present ? Eaux.valeursBalises(e.balises, Data.ctx(N)) : {}; } catch (x) { return {}; }
+  },
   /* ---------- export sélectif (Word / Excel) ---------- */
   async exporter(N, def = {}) {
     await Data.chargerPlage(N, 5);
@@ -66,10 +70,12 @@ const Analyses = {
     const opts = [['tableaux', 'Tableaux du rapport (lettre, tableaux 1 à 20)', true], ['graphiques', 'Graphiques du rapport (1 à 9)', true], ['phrases', 'Phrases chiffrées', false], ['commentaires', 'Commentaires d\'évolution', true], ['calculs', 'Calculs complémentaires et comparaisons', true], ['perso', `Graphiques personnalisés (${perso.length})`, perso.length > 0]];
     const body = `<div class="exp-opts">${opts.map(([k, l, on]) => `<label><input type="checkbox" data-k="${k}" ${(def[k] ?? on) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
       <div class="form" style="margin-top:10px"><label class="fld"><span class="lbl">Format</span><select id="ex-fmt" data-kb="none"><option value="docx">Document Word</option><option value="xlsx">Classeur Excel</option></select></label>
+      <label class="fld" style="grid-column:1/-1;flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="ex-mep" checked> Word : mise en page du rapport (marges, largeur du texte, en-têtes et pieds de page du modèle, s'il existe)</label>
       <label class="fld"><span class="lbl">Année de comparaison</span><select id="ex-ref" data-kb="none">${[1, 2, 3, 4, 5].map(k => `<option value="${N - k}">${N - k}</option>`).join('')}</select></label></div>`;
     UI.modal({ title: `Exporter — bilan ${N}`, body, buttons: [{ label: 'Annuler' }, { label: 'Exporter', cls: 'pri', onClick: async (m) => {
       const o = {}; $$('[data-k]', m.body).forEach(c => { o[c.dataset.k] = c.checked; });
       if (!Object.values(o).some(Boolean)) { UI.toast('Cochez au moins un élément.', 'bad'); return false; }
+      o.miseEnPage = $('#ex-mep', m.body).checked;
       try { await this.produire(N, o, $('#ex-fmt', m.body).value, +$('#ex-ref', m.body).value, perso); } catch (e) { UI.toast('Export impossible : ' + UI.errMsg(e), 'bad', 6000); }
     } }] });
   },
@@ -96,7 +102,7 @@ const Analyses = {
     if (o.graphiques) { blocs.push({ t: 'saut' }, { t: 'h1', texte: 'Graphiques du rapport' }); for (const g of rap.graphiques) blocs.push({ t: 'image', png: await Graph.png(Graph.svg(g), 900, 420), w: 900, h: 420 }, { t: 'legendeFig', texte: 'Graphique ' + g.id.slice(1) + ' : ' + g.titre }); }
     if (o.calculs) { blocs.push({ t: 'saut' }, { t: 'h1', texte: 'Calculs complémentaires et comparaisons' }); this.tableaux(C, ref).forEach(t => { if (t.lignes.length) blocs.push(...tab(t, t.titre)); }); }
     if (persoD.length) { blocs.push({ t: 'saut' }, { t: 'h1', texte: 'Graphiques personnalisés' }); for (const d of persoD) blocs.push({ t: 'image', png: await Graph.png(Graph.multi(d), 900, 420), w: 900, h: 420 }, { t: 'legendeFig', texte: d.titre }); }
-    const r = await api.rapportDocx(nom + '.docx', { titre: `Bilan de la surveillance des venues d'eaux dans la zone d'OSIRIS – Année ${N}`, sousTitre: `Export du ${new Date().toLocaleDateString('fr-FR')} (Bilan des eaux ${App.version})`, blocs });
+    const r = await api.rapportDocx(nom + '.docx', { titre: `Bilan de la surveillance des venues d'eaux dans la zone d'OSIRIS – Année ${N}`, sousTitre: `Export du ${new Date().toLocaleDateString('fr-FR')} (Bilan des eaux ${App.version})`, blocs, balises: await this.balisesModele(N), miseEnPage: o.miseEnPage !== false });
     if (r && r.ok) { UI.toast('Document Word enregistré.', 'ok'); api.openPath(r.chemin).catch(() => {}); }
   }
 };

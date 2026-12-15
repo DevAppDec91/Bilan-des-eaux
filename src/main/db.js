@@ -159,6 +159,7 @@ class Store {
     this.auteur = opts.auteur || (() => '');   // nom de l'opérateur connecté (traçabilité)
     this._netStat = null;
     this._saveTimer = null; this._syncTimer = null; this._syncing = null;
+    this._rev = 0;   // compteur des modifications locales (une modification faite pendant une synchronisation n'est pas perdue)
   }
 
   async open(seed) {
@@ -253,6 +254,7 @@ class Store {
   setParam(key, valeur) { return this.save('params', { id: key, valeur }); }
 
   _changed() {
+    this._rev++;
     this.status.pending = true;
     this.setMeta('pending', '1');
     clearTimeout(this._saveTimer);
@@ -329,6 +331,8 @@ class Store {
       } else net = new SQL.Database();
       ensureSchema(net);
       let conflits = 0;
+      // instant de la fusion : les modifications faites après restent « à envoyer », et seront comparées à cette date
+      const rev0 = this._rev, debutFusion = new Date().toISOString();
       const { toA, toB, futurs } = merge(this.db, net, { depuis: this.status.lastSync, onConflit: (t, perdante, gagnante) => {
         conflits++;
         const d = diff(t, decode(t, Object.assign({}, gagnante)), decode(t, Object.assign({}, perdante)));
@@ -347,9 +351,12 @@ class Store {
       await lectureSeuleAsync(this.netPath);
       net.close();
       this._netStat = await withTimeout(fsp.stat(this.netPath), 5000).then(s => ({ mtimeMs: s.mtimeMs, size: s.size })).catch(() => null);
-      this.status.lastSync = new Date().toISOString();
-      this.status.pending = false; this.status.error = null;
-      this.setMeta('pending', '0'); this.setMeta('lastSync', this.status.lastSync);
+      this.status.lastSync = debutFusion;
+      const modifiePendant = this._rev !== rev0;
+      this.status.pending = modifiePendant; this.status.error = null;
+      this.setMeta('pending', modifiePendant ? '1' : '0'); this.setMeta('lastSync', this.status.lastSync);
+      // modification enregistrée pendant l'écriture réseau : nouvelle synchronisation dès la fin de celle-ci
+      if (modifiePendant) { clearTimeout(this._syncTimer); this._syncTimer = setTimeout(() => this.sync('modification'), 500); }
       this._writeLocal();
       this.status.reachable = true; this.status.mode = 'reseau';
       this.log(`Synchronisation (${reason || 'manuelle'}) : ${toA} ligne(s) reçue(s), ${toB} envoyée(s).`);

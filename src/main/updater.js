@@ -106,6 +106,8 @@ async function checkGithub(fetchFn, cache = {}) {
   if (r.status === 304 && cache.data) L = cache.data;   // inchangé : ne compte pas dans la limite de GitHub
   else {
     if (r.status === 403 || r.status === 429) throw new Error('limite de requêtes GitHub atteinte (60 par heure depuis cette adresse) : réessayer plus tard ou utiliser un dossier réseau');
+    // dépôt privé : sans authentification, GitHub répond « introuvable » (404) à la liste des releases
+    if (r.status === 404) throw new Error('releases GitHub inaccessibles (404 : dépôt privé ou introuvable). Choisir la source « Dossier réseau » et y déposer Bilan_Eaux-x.y.z-mise-a-jour.zip avec ses fichiers .sha256 et .sig');
     if (!r.ok) throw new Error('GitHub a répondu ' + r.status);
     L = await r.json();
     const et = r.headers && r.headers.get && r.headers.get('etag'); if (et) { cache.etag = et; cache.data = L; }

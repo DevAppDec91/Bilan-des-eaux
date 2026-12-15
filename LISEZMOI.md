@@ -39,7 +39,7 @@ Toutes les années sont dans la même base : plus de copie de classeur d'une ann
 
 ## Modèle du rapport Word
 
-Le rapport Word publié d'une année est transformé en modèle (mode administrateur, écran Rapport) : ses valeurs et ses années deviennent des balises (`{{DC.h3}}`, `{{DC.h3|N-1}}`, `{{evolpct DC.h3}}`, `{{N}}`…), reconnues par leur valeur et par le point cité dans la phrase. Le bouton « Rapport Word N » remplace les balises, remplit les tableaux 1 à 20, la lettre et les données des graphiques 1 à 9 (liens vers l'ancien classeur Excel retirés), avec la mise en page d'origine. Le modèle est enregistré à côté de la base réseau (`Bilan_Eaux_modele_rapport.docx`) et peut être corrigé dans Word. Liste des balises : Aide › Modèle et balises.
+Le rapport Word publié d'une année est transformé en modèle (mode administrateur, écran Rapport) : ses valeurs et ses années deviennent des balises (`{{DC.h3}}`, `{{DC.h3|N-1}}`, `{{evolpct DC.h3}}`, `{{N}}`…), reconnues par leur valeur et par le point cité dans la phrase. Le bouton « Rapport Word N » remplace les balises, remplit les tableaux 1 à 20, la lettre et les données des graphiques 1 à 9 (liens vers l'ancien classeur Excel retirés), avec la mise en page d'origine. Le modèle est enregistré à côté de la base réseau (`Bilan_Eaux_modele_rapport.docx`) et peut être corrigé dans Word. Liste des balises : Aide › Modèle et balises. Quand un modèle existe, les exports Word (tableaux, graphiques, commentaires) reprennent la mise en page du rapport : format, marges, largeur du texte, en-têtes et pieds de page.
 
 ## Origine des valeurs des historiques
 

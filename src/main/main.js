@@ -500,7 +500,9 @@ h('csv:lire', async () => {
 /* ---------- Rapport : document Word des tableaux, graphiques et phrases chiffrées ---------- */
 h('rapport:docx', async (nom, contenu) => {
   nom = nomSur(nom, 'docx');
-  const buf = docx.generer(contenu);
+  // avec un modèle du rapport : même mise en page que le rapport (marges, largeur du texte, en-têtes, pieds de page)
+  const gabarit = contenu && contenu.miseEnPage === false ? null : await modeleLire().catch(() => null);
+  const buf = docx.generer(contenu, { gabarit, balises: (contenu && contenu.balises) || {} });
   fs.mkdirSync(EXPORTS, { recursive: true });
   const copie = path.join(EXPORTS, nom); fs.writeFileSync(copie, buf); PRODUITS.add(path.resolve(copie));
   const r = await dialog.showSaveDialog(win, { title: 'Enregistrer le document Word', defaultPath: path.join(CONFIG.pdfDir || app.getPath('documents'), nom), filters: [{ name: 'Document Word', extensions: ['docx'] }] });
@@ -516,53 +518,60 @@ h('rapport:docx', async (nom, contenu) => {
    {{SERIE}}, {{SERIE|N-1}}, {{evolpct SERIE}}… Le modèle est partagé à côté de la base réseau (sinon dans le dossier
    de données du poste). Création et remplacement : mode administrateur ; génération : tout le monde. */
 const MODELE_NOM = 'Bilan_Eaux_modele_rapport.docx';
-function modeleChemin() {
-  if (CONFIG.netDbPath) { const d = path.dirname(CONFIG.netDbPath); try { if (fs.existsSync(d)) return path.join(d, MODELE_NOM); } catch (e) {} }
-  return path.join(DATA_DIR, MODELE_NOM);
+const MODELE_LOCAL = path.join(DATA_DIR, MODELE_NOM);
+const delai = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('délai dépassé')), ms))]);
+/* accès au partage réseau toujours asynchrone et limité dans le temps : un partage qui ne répond pas ne fige pas la fenêtre */
+async function modeleChemin() {
+  if (CONFIG.netDbPath && await dossierAccessible(path.dirname(CONFIG.netDbPath), 4000)) return path.join(path.dirname(CONFIG.netDbPath), MODELE_NOM);
+  return MODELE_LOCAL;
 }
-function modeleLire() {
-  const c = modeleChemin(); if (fs.existsSync(c)) return fs.readFileSync(c);
-  const local = path.join(DATA_DIR, MODELE_NOM); return fs.existsSync(local) ? fs.readFileSync(local) : null;
+async function modeleLire() {
+  const c = await modeleChemin();
+  if (c !== MODELE_LOCAL) { const b = await delai(fs.promises.readFile(c), 15000).catch(() => null); if (b) { fs.promises.writeFile(MODELE_LOCAL, b).catch(() => {}); return b; } }
+  return fs.promises.readFile(MODELE_LOCAL).catch(() => null);   // copie du poste (partage absent ou inaccessible)
 }
-function modeleEcrire(buf, meta) {
-  const c = modeleChemin(); fs.mkdirSync(path.dirname(c), { recursive: true });
-  if (fs.existsSync(c)) fs.copyFileSync(c, c.replace(/\.docx$/, '.precedent.docx'));
-  fs.writeFileSync(c, buf); if (c !== path.join(DATA_DIR, MODELE_NOM)) fs.writeFileSync(path.join(DATA_DIR, MODELE_NOM), buf);
+async function modeleEcrire(buf, meta) {
+  const c = await modeleChemin();
+  if (c !== MODELE_LOCAL) {
+    await delai(fs.promises.copyFile(c, c.replace(/\.docx$/, '.precedent.docx')), 15000).catch(() => {});
+    await delai(fs.promises.writeFile(c, buf), 20000);
+  } else await fs.promises.copyFile(c, c.replace(/\.docx$/, '.precedent.docx')).catch(() => {});
+  await fs.promises.writeFile(MODELE_LOCAL, buf);
   store.setParam('modele', Object.assign({ date: new Date().toISOString(), auteur: auteurCourant(), balises: modele.balises(buf) }, meta));
   return c;
 }
-h('modele:etat', () => {
-  const buf = modeleLire(), meta = store.getParam('modele', null);
-  return { present: !!buf, chemin: buf ? modeleChemin() : null, partage: !!CONFIG.netDbPath, meta, balises: buf ? modele.balises(buf) : [] };
+h('modele:etat', async () => {
+  const buf = await modeleLire(), meta = store.getParam('modele', null);
+  return { present: !!buf, chemin: buf ? await modeleChemin() : null, partage: !!CONFIG.netDbPath, meta, balises: buf ? modele.balises(buf) : [] };
 });
 async function choisirDocx(titre) {
   const r = await dialog.showOpenDialog(win, { title: titre, properties: ['openFile'], filters: [{ name: 'Document Word', extensions: ['docx'] }] });
   return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
 }
-h('modele:creer', async (chemin) => {
+h('modele:creer', async () => {
   exiger(adminActif(), 'créer le modèle du rapport');
-  chemin = chemin || await choisirDocx('Rapport Word d\'une année à transformer en modèle'); if (!chemin) return null;
-  const r = modele.creer(fs.readFileSync(chemin), path.basename(chemin));
-  const c = modeleEcrire(r.buf, { origine: path.basename(chemin), annee: r.annee, type: 'créé' });
+  const chemin = await choisirDocx('Rapport Word d\'une année à transformer en modèle'); if (!chemin) return null;
+  const r = modele.creer(await fs.promises.readFile(chemin), path.basename(chemin));
+  const c = await modeleEcrire(r.buf, { origine: path.basename(chemin), annee: r.annee, type: 'créé' });
   log(`Modèle du rapport créé depuis ${path.basename(chemin)} : ${r.rapport.balises} balise(s), ${r.rapport.ambigus.length} valeur(s) à vérifier.`);
   return { chemin: c, rapport: r.rapport, annee: r.annee };
 });
-h('modele:remplacer', async (chemin) => {
+h('modele:remplacer', async () => {
   exiger(adminActif(), 'remplacer le modèle du rapport');
-  chemin = chemin || await choisirDocx('Modèle Word (avec balises {{…}}) corrigé'); if (!chemin) return null;
-  const buf = fs.readFileSync(chemin), b = modele.balises(buf);
+  const chemin = await choisirDocx('Modèle Word (avec balises {{…}}) corrigé'); if (!chemin) return null;
+  const buf = await fs.promises.readFile(chemin), b = modele.balises(buf);
   if (!b.length) throw new Error('ce document ne contient aucune balise {{…}} : utilisez « Créer depuis un rapport Word ».');
-  const c = modeleEcrire(buf, { origine: path.basename(chemin), type: 'remplacé' });
+  const c = await modeleEcrire(buf, { origine: path.basename(chemin), type: 'remplacé' });
   log(`Modèle du rapport remplacé par ${path.basename(chemin)} (${b.length} balise(s)).`);
   return { chemin: c, balises: b };
 });
 h('modele:telecharger', async () => {
-  const buf = modeleLire(); if (!buf) throw new Error('aucun modèle');
+  const buf = await modeleLire(); if (!buf) throw new Error('aucun modèle');
   const r = await dialog.showSaveDialog(win, { title: 'Enregistrer le modèle (à corriger dans Word puis « Remplacer »)', defaultPath: path.join(CONFIG.pdfDir || app.getPath('documents'), MODELE_NOM), filters: [{ name: 'Document Word', extensions: ['docx'] }] });
   if (r.canceled) return null; fs.writeFileSync(r.filePath, buf); PRODUITS.add(path.resolve(r.filePath)); return { chemin: r.filePath };
 });
 h('modele:generer', async (nom, donnees) => {
-  const buf = modeleLire(); if (!buf) throw new Error('aucun modèle : créez-le depuis un rapport Word (mode administrateur).');
+  const buf = await modeleLire(); if (!buf) throw new Error('aucun modèle : créez-le depuis un rapport Word (mode administrateur).');
   const r = modele.generer(buf, donnees);
   nom = nomSur(nom, 'docx'); fs.mkdirSync(EXPORTS, { recursive: true });
   const copie = path.join(EXPORTS, nom); fs.writeFileSync(copie, r.buf); PRODUITS.add(path.resolve(copie));

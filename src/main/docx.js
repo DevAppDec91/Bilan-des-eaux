@@ -17,6 +17,7 @@ function runs(texte, { gras = false, taille } = {}) {
   if (last < s.length || !out.length) out.push(`<w:r>${rpr(false)}<w:t xml:space="preserve">${x(s.slice(last))}</w:t></w:r>`);
   return out.join('');
 }
+const ST = { Titre: 'Titre', Titre1: 'Titre1', Titre2: 'Titre2', Legende: 'Legende', LegendeFig: 'LegendeFig' };   // styles du document (remplacés par ceux du modèle)
 const para = (texte, { style, gras, centre, taille, apres } = {}) =>
   `<w:p><w:pPr>${style ? `<w:pStyle w:val="${style}"/>` : ''}${apres !== undefined ? `<w:spacing w:after="${apres}"/>` : ''}${centre ? '<w:jc w:val="center"/>' : ''}</w:pPr>${runs(texte, { gras, taille })}</w:p>`;
 
@@ -41,27 +42,36 @@ function tableau(t, largeur = 9600) {
   const b = v => `<w:${v} w:val="single" w:sz="4" w:space="0" w:color="808080"/>`;
   return `<w:tbl><w:tblPr><w:tblW w:w="${largeur}" w:type="dxa"/><w:jc w:val="center"/><w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b).join('')}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${larg.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${rows.join('')}</w:tbl>`;
 }
-function image(rid, n, wpx, hpx) {
-  const emu = 9525, maxW = 6000000, cx = Math.min(maxW, Math.round(wpx * emu)), cy = Math.round(cx * hpx / wpx);
-  return `<w:p><w:pPr><w:keepNext/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="Graphique ${n}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${n}" name="graphique${n}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+function image(rid, n, wpx, hpx, maxW = 6000000) {
+  const emu = 9525, cx = Math.min(maxW, Math.round(wpx * emu)), cy = Math.round(cx * hpx / wpx);
+  return `<w:p><w:pPr><w:keepNext/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="Graphique ${n}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${n}" name="graphique${n}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
 }
 
 /* contenu = { titre, sousTitre, blocs: [{ t: 'h1'|'h2'|'p'|'legende'|'note'|'tableau'|'image'|'saut', texte, tableau, png (base64), w, h }] } */
-function generer(contenu) {
+/* corps du document : paragraphes, tableaux et images ; st = identifiants des styles, largeur = largeur du texte (twips) */
+function corpsDe(contenu, st, largeur, prefixeImg) {
   const corps = [], medias = [];
-  if (contenu.titre) corps.push(para(contenu.titre, { style: 'Titre' }));
-  if (contenu.sousTitre) corps.push(para(contenu.sousTitre, { centre: true }));
+  const P = (texte, o = {}) => para(texte, Object.assign({}, o, { style: o.style ? st[o.style] : undefined }));
+  if (contenu.titre) corps.push(P(contenu.titre, { style: 'Titre' }));
+  if (contenu.sousTitre) corps.push(P(contenu.sousTitre, { centre: true }));
   for (const b of contenu.blocs || []) {
-    if (b.t === 'h1') corps.push(para(b.texte, { style: 'Titre1' }));
-    else if (b.t === 'h2') corps.push(para(b.texte, { style: 'Titre2' }));
-    else if (b.t === 'legende') corps.push(para(b.texte, { style: 'Legende' }));
-    else if (b.t === 'legendeFig') corps.push(para(b.texte, { style: 'LegendeFig' }));
-    else if (b.t === 'note') corps.push(para(b.texte, { taille: 16, apres: 40 }));
-    else if (b.t === 'tableau') { corps.push(tableau(b.tableau)); corps.push(para('', { apres: 60 })); }
-    else if (b.t === 'image' && b.png) { const n = medias.length + 1; medias.push(Buffer.from(String(b.png).replace(/^data:image\/png;base64,/, ''), 'base64')); corps.push(image('rIdImg' + n, n, b.w || 900, b.h || 450)); }
+    if (b.t === 'h1') corps.push(P(b.texte, { style: 'Titre1' }));
+    else if (b.t === 'h2') corps.push(P(b.texte, { style: 'Titre2' }));
+    else if (b.t === 'legende') corps.push(P(b.texte, { style: 'Legende' }));
+    else if (b.t === 'legendeFig') corps.push(P(b.texte, { style: 'LegendeFig' }));
+    else if (b.t === 'note') corps.push(P(b.texte, { taille: 16, apres: 40 }));
+    else if (b.t === 'tableau') { corps.push(tableau(b.tableau, largeur)); corps.push(P('', { apres: 60 })); }
+    else if (b.t === 'image' && b.png) { const n = medias.length + 1; medias.push(Buffer.from(String(b.png).replace(/^data:image\/png;base64,/, ''), 'base64')); corps.push(image(prefixeImg + n, n, b.w || 900, b.h || 450, largeur * 635)); }
     else if (b.t === 'saut') corps.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
-    else corps.push(para(b.texte));
+    else corps.push(P(b.texte));
   }
+  return { corps, medias };
+}
+/* opts.gabarit : modèle Word du rapport (Buffer) → même mise en page que le rapport (format, marges, en-têtes et pieds
+   de page, polices, style des légendes) ; opts.balises : valeurs des balises des en-têtes / pieds de page */
+function generer(contenu, opts = {}) {
+  if (opts.gabarit) return avecGabarit(contenu, opts.gabarit, opts.balises || {});
+  const { corps, medias } = corpsDe(contenu, ST, 9600, 'rIdImg');
   const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ${NS}><w:body>${corps.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>`;
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -87,5 +97,67 @@ function generer(contenu) {
     { nom: 'word/document.xml', data: document }, { nom: 'word/styles.xml', data: styles }, { nom: 'word/_rels/document.xml.rels', data: docRels },
     ...medias.map((m, i) => ({ nom: `word/media/graphique${i + 1}.png`, data: m }))
   ]);
+}
+
+/* ---------- exports dans la mise en page du rapport (modèle Word) ---------- */
+const attr = (xml, el, a) => { const m = new RegExp('<' + el + '\\b[^>]*\\b' + a + '="([^"]*)"').exec(xml); return m ? m[1] : null; };
+function avecGabarit(contenu, gabarit, balises) {
+  const modele = require('./modele');
+  const f = zip.ouvrir(gabarit);
+  const doc = f['word/document.xml'] && f['word/document.xml'].toString('utf8');
+  if (!doc) throw new Error('modèle du rapport illisible');
+  // dernière section du rapport (pages courantes) : format, marges, en-têtes et pieds de page
+  const corpsXml = doc.slice(doc.indexOf('<w:body>') + 8, doc.lastIndexOf('</w:body>'));
+  const sects = corpsXml.match(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g) || [];
+  // en-tête et pied de page courants dès la 1re page de l'export (pas ceux de la page de garde)
+  const sect = sects.length ? sects[sects.length - 1].replace(/<w:titlePg(?:\s+w:val="(?:1|true|on)")?\s*\/>/, '') : '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr>';
+  const largeur = Math.max(4000, (+attr(sect, 'w:pgSz', 'w:w') || 11906) - (+attr(sect, 'w:pgMar', 'w:left') || 1134) - (+attr(sect, 'w:pgMar', 'w:right') || 1134));
+  // styles : légendes du rapport (« caption ») ; titres propres à l'export (sans la numérotation des titres du rapport)
+  let styles = (f['word/styles.xml'] || Buffer.from('')).toString('utf8');
+  const idDe = nom => { const m = new RegExp('<w:style\\b[^>]*w:styleId="([^"]+)"[^>]*>(?:(?!</w:style>)[\\s\\S])*?<w:name w:val="' + nom + '"').exec(styles); return m ? m[1] : null; };
+  const normal = (/<w:style\b[^>]*w:type="paragraph"[^>]*w:default="1"[^>]*w:styleId="([^"]+)"/.exec(styles) || /<w:style\b[^>]*w:styleId="([^"]+)"[^>]*w:default="1"/.exec(styles) || ['', 'Normal'])[1];
+  const legende = idDe('caption');
+  const st = { Titre: 'BETitre', Titre1: 'BETitre1', Titre2: 'BETitre2', Legende: legende || 'BELegende', LegendeFig: legende || 'BELegendeFig' };
+  const def = (id, nom, ppr, rpr) => styles.includes(`w:styleId="${id}"`) ? '' : `<w:style w:type="paragraph" w:customStyle="1" w:styleId="${id}"><w:name w:val="${nom}"/><w:basedOn w:val="${normal}"/><w:next w:val="${normal}"/><w:pPr>${ppr}</w:pPr><w:rPr>${rpr}</w:rPr></w:style>`;
+  const ajout = def('BETitre', 'Bilan des eaux - titre', '<w:jc w:val="center"/><w:spacing w:after="240"/>', '<w:b/><w:sz w:val="32"/><w:szCs w:val="32"/>') +
+    def('BETitre1', 'Bilan des eaux - titre 1', '<w:keepNext/><w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/>', '<w:b/><w:caps/><w:sz w:val="24"/><w:szCs w:val="24"/>') +
+    def('BETitre2', 'Bilan des eaux - titre 2', '<w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="1"/>', '<w:b/><w:sz w:val="22"/><w:szCs w:val="22"/>') +
+    (legende ? '' : def('BELegende', 'Bilan des eaux - légende', '<w:keepNext/><w:jc w:val="center"/><w:spacing w:before="120" w:after="80"/>', '<w:b/><w:i/><w:sz w:val="18"/><w:szCs w:val="18"/>') +
+      def('BELegendeFig', 'Bilan des eaux - légende graphique', '<w:jc w:val="center"/><w:spacing w:before="60" w:after="240"/>', '<w:b/><w:i/><w:sz w:val="18"/><w:szCs w:val="18"/>'));
+  if (styles && ajout) styles = styles.replace('</w:styles>', ajout + '</w:styles>');
+  const { corps, medias } = corpsDe(contenu, st, largeur, 'rIdBEImg');
+  f['word/document.xml'] = Buffer.from(doc.slice(0, doc.indexOf('<w:body>') + 8) + corps.join('') + sect + '</w:body></w:document>', 'utf8');
+  if (styles) f['word/styles.xml'] = Buffer.from(styles, 'utf8');
+  // relations du document : seules celles des pages courantes sont gardées (pas les graphiques, images, commentaires du rapport)
+  const GARDER = /\/(styles|stylesWithEffects|settings|webSettings|fontTable|theme|numbering|footnotes|endnotes|header|footer|customXml)$/;
+  const relsXml = (f['word/_rels/document.xml.rels'] || Buffer.from('')).toString('utf8');
+  const relsGardes = (relsXml.match(/<Relationship\b[^>]*\/>/g) || []).filter(r => GARDER.test(attr(r, 'Relationship', 'Type') || ''));
+  medias.forEach((m, i) => { f[`word/media/export_graphique${i + 1}.png`] = m; relsGardes.push(`<Relationship Id="rIdBEImg${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/export_graphique${i + 1}.png"/>`); });
+  f['word/_rels/document.xml.rels'] = Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relsGardes.join('')}</Relationships>`, 'utf8');
+  // parties encore utilisées : parcours des relations depuis la racine du paquet
+  const dossier = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '';
+  const relsDe = p => `${dossier(p)}_rels/${p.slice(dossier(p).length)}.rels`;
+  const resoudre = (base, cible) => { const parts = (cible.startsWith('/') ? cible.slice(1) : dossier(base) + cible).split('/'), out = []; for (const x of parts) { if (x === '..') out.pop(); else if (x !== '.') out.push(x); } return out.join('/'); };
+  const utilises = new Set(['[Content_Types].xml', '_rels/.rels']), pile = [''];
+  while (pile.length) {
+    const p = pile.pop(), rf = p ? relsDe(p) : '_rels/.rels';
+    if (!f[rf]) continue; utilises.add(rf);
+    for (const r of f[rf].toString('utf8').match(/<Relationship\b[^>]*\/>/g) || []) {
+      if (/TargetMode="External"/.test(r)) continue;
+      const cible = resoudre(p, attr(r, 'Relationship', 'Target') || '');
+      if (f[cible] && !utilises.has(cible)) { utilises.add(cible); pile.push(cible); }
+    }
+  }
+  for (const k of Object.keys(f)) if (!utilises.has(k)) delete f[k];
+  // types de contenu : parties supprimées retirées, PNG déclaré
+  let types = f['[Content_Types].xml'].toString('utf8');
+  types = types.replace(/<Override\b[^>]*PartName="\/([^"]+)"[^>]*\/>/g, (all, part) => f[part] ? all : '');
+  if (!/Extension="png"/i.test(types)) types = types.replace('<Default ', '<Default Extension="png" ContentType="image/png"/><Default ');
+  f['[Content_Types].xml'] = Buffer.from(types, 'utf8');
+  // en-têtes / pieds de page : balises remplacées ; propriétés du document : titre de l'export
+  for (const k of Object.keys(f)) if (/^word\/(header|footer)\d*\.xml$/.test(k)) f[k] = Buffer.from(modele.remplacerBalisesXml(f[k].toString('utf8'), balises), 'utf8');
+  if (f['docProps/core.xml']) f['docProps/core.xml'] = Buffer.from(f['docProps/core.xml'].toString('utf8').replace(/<dc:title>[\s\S]*?<\/dc:title>|<dc:title\/>/, `<dc:title>${x(contenu.titre || 'Bilan des eaux')}</dc:title>`), 'utf8');
+  const ordre = ['[Content_Types].xml', '_rels/.rels'];
+  return zip.creer(ordre.concat(Object.keys(f).filter(k => !ordre.includes(k))).map(nom => ({ nom, data: f[nom] })));
 }
 module.exports = { generer, runs };

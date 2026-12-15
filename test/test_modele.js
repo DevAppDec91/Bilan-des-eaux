@@ -50,6 +50,17 @@ const zg = Z.ouvrir(g.buf, /^word\/document\.xml$/), W = E.lireWord(zg['word/doc
 const rv = (s, a) => { const r = W.recap.find(q => q.serie === s && q.annee === a && !q.periode); return r ? +r.valeur.toPrecision(6) : null; };
 ok(g.rapport.tableaux.length >= 20 && rv('DC.h3', 2025) === 465 && rv('DC.h3', 2021) === 920 && rv('OSIRIS.vol', 2025) === 337, 'génération 2025 : tableaux remplis (colonnes 2021 à 2025)');
 
+/* ---------- seuil « stable », total INB 40, export dans la mise en page du modèle ---------- */
+const S0 = E.SEUIL.stable;
+E.SEUIL.stable = 0.1; ok(E.valeurBalise('sens DC.h3', ctx) === 'stable' && /stable/.test(E.comparer(ctx, 2025).find(x => x.id === 'DC.h3').texte), 'seuil « stable » réglable, le même partout (10 %)');
+E.SEUIL.stable = S0; ok(E.valeurBalise('sens DC.h3', ctx) === 'diminution' && E.comparer(ctx, 2025).find(x => x.id === 'DC.h3').sens === 'diminution' && !/stable/.test(E.comparer(ctx, 2025).find(x => x.id === 'DC.h3').texte), 'seuil 5 % : sens et commentaire cohérents');
+const ctxSansIsis = { annee: 2025, calc: () => null, recap: recap.filter(r => !(r.serie === 'ISIS.vol' && r.annee === 2025)) };
+ok(E.valeurSerie('TOTAL.vol', 2025, ctxSansIsis) === null && E.rapport(ctxSansIsis).alertes.some(a => /2025 \(volume\).*ISIS/.test(a)), 'total INB 40 non calculé si ISIS manque, alerte');
+const ex = D.generer({ titre: 'Export', blocs: [{ t: 'h1', texte: 'Titre' }, { t: 'legende', texte: 'Tableau 1 : x' }, { t: 'tableau', tableau: { entetes: [['a', 'b']], lignes: [['1', '2']] } }] }, { gabarit: cr.buf, balises: { N: '2025' } });
+const zx = Z.ouvrir(ex), docx = zx['word/document.xml'].toString(), sectM = cr.buf && Z.ouvrir(cr.buf, /^word\/document\.xml$/)['word/document.xml'].toString().match(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g).pop();
+ok(sectM && docx.includes((/<w:pgMar[^>]*>/.exec(sectM) || [''])[0]) && /<w:tblW w:w="\d+"/.test(docx), 'export Word : marges et largeur du texte du modèle');
+ok(Object.keys(zx).every(k => !/\.(xml|rels)$/.test(k) || E.xmlParse(zx[k].toString()).k.length), 'export Word : paquet lisible');
+
 /* ---------- vrai rapport 2025 ---------- */
 if (fs.existsSync(REEL('INB_40_Bilan_des_eaux_2025_SRP.docx'))) {
   const r = M.creer(fs.readFileSync(REEL('INB_40_Bilan_des_eaux_2025_SRP.docx')), 'INB_40_Bilan_des_eaux_2025_SRP.docx');
@@ -63,6 +74,12 @@ if (fs.existsSync(REEL('INB_40_Bilan_des_eaux_2025_SRP.docx'))) {
   const gr = M.generer(r.buf, { annee: 2026, ans: rp.ans, tableaux: rp.tableaux, graphiques: E.donneesGraphiquesWord(rp, null), balises: E.valeursBalises(M.balises(r.buf), ctxR) });
   const zr = Z.ouvrir(gr.buf);
   ok(!Object.entries(zr).some(([k, v]) => /\.xml$/.test(k) && /\{\{[^}]*\}\}/.test(v.toString())), 'rapport réel 2026 : aucune balise restante (texte, en-têtes, graphiques)');
-  ok(gr.rapport.tableaux.length === 22 && gr.rapport.graphiques.length === 9 && gr.rapport.liensRetires === 9, 'rapport réel 2026 : 22 tableaux, 9 graphiques, liens Excel retirés');
+  ok(gr.rapport.tableaux.length === 22 && gr.rapport.graphiques.length === 9 && gr.rapport.liensRetires === 9 && !gr.rapport.ecartsLignes.length, 'rapport réel 2026 : 22 tableaux (lignes identiques au modèle), 9 graphiques, liens Excel retirés');
+  const g9 = Object.entries(zr).find(([k, v]) => /charts\/chart\d+\.xml$/.test(k) && /Rapport d'activit/.test(v.toString()));
+  const v9 = g9 && (g9[1].toString().split(/<c:(?:val|yVal)>/)[1] || '').match(/<c:v>([^<]*)<\/c:v>/g).map(x => +x.replace(/<\/?c:v>/g, ''));
+  ok(v9 && v9.length && v9.every(v => v > 0 && v < 0.05), 'graphique 9 : rapport drain / capacités en fraction (format pourcentage du graphique)');
+  const mr = Z.ouvrir(r.buf), orig = Z.ouvrir(fs.readFileSync(REEL('INB_40_Bilan_des_eaux_2025_SRP.docx')));
+  ok(['word/styles.xml', 'word/settings.xml', 'word/theme/theme1.xml', 'word/numbering.xml'].every(k => mr[k].equals(orig[k])) && JSON.stringify(mr['word/document.xml'].toString().match(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g)) === JSON.stringify(orig['word/document.xml'].toString().match(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g)), 'modèle : styles, réglages, sections (format, marges) identiques au rapport');
+  ok(['word/footer2.xml', 'word/footer4.xml'].every(k => mr[k].toString().includes('&#xA;')), 'modèle : formes des pieds de page intactes (retours à la ligne des attributs)');
 }
 console.log(`${n} vérifications réussies (analyses, modèle Word${fs.existsSync(REEL('INB_40_Bilan_des_eaux_2025_SRP.docx')) ? ', rapport réel 2025' : ''})`);

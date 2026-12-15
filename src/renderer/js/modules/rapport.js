@@ -28,6 +28,7 @@ App.route('rapport', {
     const rap = Eaux.rapport(Data.ctx(N));
     v.innerHTML = `<div class="wrap">
       <div class="bar">${App.selAnnee()}<span class="sp"></span><button class="btn" id="r-fig" title="Enregistrer les valeurs calculées de l'année dans l'historique">📌 Enregistrer ${N} dans l'historique</button><button class="btn" id="r-exp" title="Choisir les tableaux, graphiques, commentaires et calculs à exporter">Exporter…</button><button class="btn" id="r-xls">Excel</button><button class="btn" id="r-pdf">PDF</button><button class="btn" id="r-docx">Tableaux en Word</button><button class="btn pri" id="r-mod" title="Rapport complet à partir du modèle Word">📝 Rapport Word ${N}</button></div>
+      ${rap.alertes.length ? `<ul class="alerts">${rap.alertes.map(a => `<li class="warn">${esc(a)}</li>`).join('')}</ul>` : ''}
       <ul class="alerts"><li>Colonnes ${N - 4} à ${N - 1} : valeurs publiées (rapports Word repris ou historique enregistré), à défaut calculées à partir des données de l'année ou reprises des anciens classeurs. Détail et corrections : écran <a href="#" id="r-recap">Historiques sur 5 ans</a>.</li></ul>
       <div class="card" id="r-modele"><h3>Modèle du rapport Word</h3><div class="empty">…</div></div>
       <div class="card"><h3>Phrases chiffrées ${N}</h3>${rap.textes.length ? `<ul class="phrases">${rap.textes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<div class="empty">Aucune donnée pour ' + N + '.</div>'}</div>
@@ -59,7 +60,7 @@ App.route('rapport', {
         rap.tableaux.filter(t => t.id[0] === 'T').forEach(t => blocs.push(...tab(t)));
         blocs.push({ t: 'saut' }, { t: 'h1', texte: 'Graphiques' });
         for (const g of rap.graphiques) blocs.push({ t: 'image', png: await Graph.png(Graph.svg(g), 900, 420), w: 900, h: 420 }, { t: 'legendeFig', texte: libGraphique(g.id) + ' : ' + g.titre });
-        const r = await api.rapportDocx(`Bilan_des_eaux_${N}_tableaux_graphiques.docx`, { titre: `Bilan de la surveillance des venues d'eaux dans la zone d'OSIRIS – Année ${N}`, sousTitre: `Tableaux, graphiques et phrases chiffrées — généré le ${new Date().toLocaleDateString('fr-FR')} (Bilan des eaux ${App.version})`, blocs });
+        const r = await api.rapportDocx(`Bilan_des_eaux_${N}_tableaux_graphiques.docx`, { titre: `Bilan de la surveillance des venues d'eaux dans la zone d'OSIRIS – Année ${N}`, sousTitre: `Tableaux, graphiques et phrases chiffrées — généré le ${new Date().toLocaleDateString('fr-FR')} (Bilan des eaux ${App.version})`, blocs, balises: await Analyses.balisesModele(N) });
         if (r && r.ok) { UI.toast('Document Word enregistré.', 'ok'); api.openPath(r.chemin).catch(() => {}); }
       } catch (e) { UI.toast('Document Word impossible : ' + UI.errMsg(e), 'bad', 6000); }
       finally { b.disabled = false; b.textContent = 'Tableaux en Word'; }
@@ -104,6 +105,8 @@ async function genererRapport(N, rap, b) {
       UI.info(`Rapport ${N} généré`, `<p>Enregistré : ${esc(r.chemin)}</p><p>${r.rapport.tableaux.length} tableau(x) et ${r.rapport.graphiques.length} graphique(s) remplis${r.rapport.liensRetires ? ` ; ${r.rapport.liensRetires} lien(s) des graphiques vers l'ancien classeur Excel retiré(s) (les valeurs sont dans le document)` : ''}.</p>
         ${vides.length ? `<p><b>${vides.length} valeur(s) sans donnée</b> (affichées « — ») : ${vides.slice(0, 40).map(esc).join(', ')}${vides.length > 40 ? '…' : ''}</p>` : ''}
         ${inc.length ? `<p><b>Balises inconnues</b> : ${inc.map(esc).join(', ')}</p>` : ''}
+        ${(r.rapport.ecartsLignes || []).length ? `<p><b>Tableaux à vérifier</b> (nombre de lignes du modèle différent de celui calculé ; lignes en trop vidées) : ${r.rapport.ecartsLignes.map(x => `${esc(libTableau(x.id))} : ${x.modele} ligne(s) dans le modèle, ${x.appli} calculée(s)`).join(' ; ')}</p>` : ''}
+        ${rap.alertes.length ? `<p><b>À noter</b> : ${rap.alertes.map(esc).join(' ')}</p>` : ''}
         <p class="small muted">Les phrases de commentaire du rapport d'origine (causes, explications) sont reprises telles quelles : à relire. Les commentaires d'évolution calculés sont dans Analyses › Commentaires.</p>`);
     }
   } catch (x) { UI.toast('Rapport impossible : ' + UI.errMsg(x), 'bad', 7000); }

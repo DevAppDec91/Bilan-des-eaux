@@ -55,6 +55,7 @@ App.route('home', {
       <h2 class="sec">Rapport</h2>
       <div class="tiles">
         ${T('rapport', '📄', 'Rapport annuel ' + N, 'Tableaux 1 à 20, graphiques 1 à 9, phrases chiffrées ; rapport Word depuis le modèle ; exports', '--c5', '')}
+        ${T('imports', '📝', 'Modèle du rapport Word', 'Créer le modèle depuis un rapport publié, le télécharger, le remplacer ; rapport Word complet de l\'année', '--c5', '', { tab: 'modele' })}
         ${T('analyses', '📊', 'Analyses', 'Graphiques personnalisés, comparaisons entre années et points, calculs complémentaires, commentaires d\'évolution', '--c5', '')}
         ${T('recap', '📈', 'Historiques sur 5 ans', 'Séries annuelles (calculées, publiées, corrigées) ; enregistrement de l\'année dans l\'historique', '--c5', '')}
       </div>

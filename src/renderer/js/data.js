@@ -11,7 +11,8 @@ const Data = {
     this.annee = a >= 2000 && a <= 2100 ? a : this.defaut();
   },
   async recharger() {
-    const [points, recap, bilans] = await Promise.all([api.list('points'), api.list('recap'), api.list('bilans')]);
+    const [points, recap, bilans, pb] = await Promise.all([api.list('points'), api.list('recap'), api.list('bilans'), api.getParam('bilan_params', {})]);
+    if (pb && Eaux.num(pb.stable) !== null) Eaux.SEUIL.stable = Eaux.num(pb.stable) / 100;
     this.points = points.sort((a, b) => (+a.ordre || 0) - (+b.ordre || 0));
     this.recap = recap; this.bilans = bilans;
     for (const a of this.cache.keys()) this.gen.set(a, (this.gen.get(a) || 0) + 1);
@@ -39,9 +40,10 @@ const Data = {
     if ((this.gen.get(an) || 0) !== g) return this.charger(an);
     const d = { annee: an, mesures, volumes, hdc, bilan: this.bilans.find(b => +b.annee === an && !b.deleted) || null };
     this.cache.set(an, d);
+    this.calcs.delete(an + 1);   // le départ H - DC de l'année suivante dépend du dernier lundi de cette année
     return d;
   },
-  async chargerPlage(n, nb = 5) { for (let a = n - nb; a <= n; a++) await this.charger(a); },
+  async chargerPlage(n, nb = 5) { for (let a = n - nb - 1; a <= n; a++) await this.charger(a); },   // + l'année d'avant : départ H - DC de la plus ancienne
   invalider(an) { this.gen.set(+an, (this.gen.get(+an) || 0) + 1); this.cache.delete(+an); this.calcs.clear(); },
   /* date de départ du calcul des volumes H - DC : date saisie pour le bilan, sinon dernier lundi de l'année précédente */
   depart(an) {
@@ -56,7 +58,9 @@ const Data = {
     if (this.calcs.has(an)) return this.calcs.get(an);
     const d = this.cache.get(an); if (!d) return null;
     const r = Eaux.calculer({ annee: an, points: this.points, mesures: d.mesures, volumes: d.volumes, hdc: d.hdc, depart: this.depart(an) });
-    this.calcs.set(an, r);
+    // départ H - DC encore inconnu (année précédente pas chargée) : résultat non mémorisé, recalculé quand elle le sera
+    const departSur = !!(d.bilan && d.bilan.depart_hdc) || this.cache.has(an - 1) || !d.hdc.length;
+    if (departSur) this.calcs.set(an, r);
     return r;
   },
   ctx(n) { return { annee: n, calc: a => this.calc(a), recap: this.recap }; },
