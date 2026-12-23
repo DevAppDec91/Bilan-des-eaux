@@ -55,7 +55,7 @@ Pour chaque série et chaque année, la valeur retenue est, par ordre de priorit
 
 ## Mise à jour
 
-**Configuration → Mise à jour**, comme SPRE Terrain : releases GitHub `eaux-v…` du dépôt `decmike91/suivi-tache`, ou dossier réseau contenant `Bilan_Eaux-x.y.z-mise-a-jour.zip`. Avant installation : empreinte SHA-256, signature Ed25519 (même clé que SPRE Terrain, secret `SPRE_SIGN_KEY`), version du moteur Electron. Seul `app.asar` est remplacé ; l'ancien est gardé en `app.asar.bak` (retour à la version précédente possible).
+**Configuration → Mise à jour**, comme SPRE Terrain : releases GitHub `eaux-v…` du dépôt `DevAppDec91/bilan-des-eaux`, ou dossier réseau contenant `Bilan_Eaux-x.y.z-mise-a-jour.zip`. Avant installation : empreinte SHA-256, signature Ed25519 (même clé que SPRE Terrain, secret `SPRE_SIGN_KEY`), version du moteur Electron. Seul `app.asar` est remplacé ; l'ancien est gardé en `app.asar.bak` (retour à la version précédente possible).
 
 ## Développement
 
