@@ -1304,11 +1304,30 @@
   }
   function valeursBalises(tags, ctx) { const o = {}; for (const t of tags) o[t] = valeurBalise(t, ctx); return o; }
 
+  /* ---------- rapports LASE des capacités : dossier et début de nom génériques ----------
+     {ANNEE} = année sur 4 chiffres, {AA} = sur 2 chiffres, avec un décalage éventuel : {ANNEE+1}, {AA-1}… */
+  const LASE_DEFAUT = {
+    chemin: "\\\\alba\\SPR\\PARTAGES\\SRP\\SPR-OSIRIS\\03 - CEP\\CEP-{ANNEE+1}\\01-Contrôle de l'activité volumique des capacités eau des piscines et canaux",
+    prefixe: 'C-DA-{AA}', annee: 'auto'
+  };
+  function resoudreAnnee(txt, annee) {
+    return String(txt || '').replace(/\{(ANNEE|AA)\s*(?:([+-])\s*(\d+))?\}/gi, (all, k, sg, d) => {
+      const a = +annee + (sg ? (sg === '-' ? -1 : 1) * +d : 0);
+      return /^AA$/i.test(k) ? String(a % 100).padStart(2, '0') : String(a);
+    });
+  }
+  /* réglage LASE + année du bilan affiché → { annee, chemin, prefixe } (année du réglage si elle est choisie à la main) */
+  function laseCible(reglage, anneeBilan) {
+    const r = Object.assign({}, LASE_DEFAUT, reglage || {});
+    const annee = r.annee !== 'auto' && /^\d{4}$/.test(String(r.annee)) ? +r.annee : +anneeBilan;
+    return { annee, auto: r.annee === 'auto' || !/^\d{4}$/.test(String(r.annee)), chemin: resoudreAnnee(r.chemin, annee).trim(), prefixe: resoudreAnnee(r.prefixe, annee).trim() };
+  }
+
   const Eaux = { MOIS, NUCL, NUCL_TXT, TRIM, LIB_TRIM, POINTS, GROUPES, ZONES, SERIES, SERIE, SERIES_P,
     num, pad, moy, somme, min, max, normPt, normTxt, dateIso, dateFr, semaine, trimestre, lundis, periodeT, periodeM, periodeS,
     calculer, valeurSerie, valeursAFiger, rapport, evolution, fmtSci, fmtDec, fmtNb, fmtVI, fmtSerie, supTxt,
     grille, lireLarp, lireSaisieCsv, lireAncienBilan, xmlParse, texteW, tableauxWord, nombreRapport, lireWord, analyserLase, cleCap,
     comparer, plage, tendance, tendanceMensuelle, effetVolume, atypiques, mediane, sansPrelevement, comparerPoints, volumesDC, serieDetail, commentaires,
-    SEUIL, estStable, BALISES, UNITES, valeurBalise, derivee, donneesGraphiquesWord, valeursBalises, remplirBalises, balisesDe, identifierTableau, identifierGraphique };
+    SEUIL, estStable, BALISES, UNITES, LASE_DEFAUT, resoudreAnnee, laseCible, valeurBalise, derivee, donneesGraphiquesWord, valeursBalises, remplirBalises, balisesDe, identifierTableau, identifierGraphique };
   if (typeof module !== 'undefined' && module.exports) module.exports = Eaux; else root.Eaux = Eaux;
 })(typeof window !== 'undefined' ? window : globalThis);

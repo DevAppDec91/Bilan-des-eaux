@@ -440,6 +440,46 @@ h('larp:importer', async (noms) => {
   const liste = scan.filter(n => !noms || noms.includes(n)).map(n => ({ nom: n, chemin: path.join(d.resultats, n) }));
   return importerResultats(liste, { deplacerFichiers: d.deplacer !== false });
 });
+/* ---------- Rapports PDF du LASE (capacités) : recherche dans tout le dossier configuré ----------
+   Seuls les fichiers trouvés par la dernière recherche peuvent ensuite être lus par l'interface. */
+const LASE_TROUVES = new Set();
+async function chercherLase(dossier, prefixe, { profondeur = 8, delaiMs = 45000 } = {}) {
+  const fin = Date.now() + delaiMs, out = [], pre = prefixe.toLowerCase();
+  let tronque = false;
+  const parcourir = async (d, niv) => {
+    if (Date.now() > fin) { tronque = true; return; }
+    let ents; try { ents = await fs.promises.readdir(d, { withFileTypes: true }); } catch (e) { return; }
+    for (const e of ents) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { if (niv < profondeur && !e.name.startsWith('.') && !e.name.startsWith('~$')) await parcourir(p, niv + 1); }
+      else if (e.isFile() && /\.pdf$/i.test(e.name) && e.name.toLowerCase().startsWith(pre) && !e.name.startsWith('~$')) {
+        const st = await fs.promises.stat(p).catch(() => null);
+        out.push({ chemin: p, nom: e.name, dossier: path.relative(dossier, d) || '.', taille: st ? st.size : null, date: st ? st.mtime.toISOString() : null });
+      }
+    }
+  };
+  await parcourir(dossier, 0);
+  out.sort((a, b) => a.nom.localeCompare(b.nom, 'fr', { numeric: true }));
+  return { fichiers: out, tronque };
+}
+h('lase:chercher', async (anneeBilan) => {
+  const cible = Eaux.laseCible(store.getParam('lase', {}), anneeBilan);
+  if (!cible.chemin) throw new Error('dossier des rapports LASE non configuré (Configuration → Dossiers).');
+  if (!cible.prefixe) throw new Error('début du nom des rapports LASE non configuré (Configuration → Dossiers).');
+  if (!await dossierAccessible(cible.chemin, 8000)) return Object.assign({ accessible: false, fichiers: [] }, cible);
+  const r = await chercherLase(cible.chemin, cible.prefixe);
+  r.fichiers.forEach(f => LASE_TROUVES.add(path.resolve(f.chemin)));
+  log(`Rapports LASE ${cible.annee} : ${r.fichiers.length} fichier(s) ${cible.prefixe}*.pdf dans ${cible.chemin}${r.tronque ? ' (recherche interrompue : délai dépassé)' : ''}`);
+  return Object.assign({ accessible: true }, cible, r);
+});
+h('lase:lire', async (chemin) => {
+  const p = path.resolve(String(chemin || ''));
+  if (!LASE_TROUVES.has(p)) throw new Error('fichier non trouvé par la recherche des rapports LASE');
+  const b = await fs.promises.readFile(p);
+  if (b.length > 80 * 1024 * 1024) throw new Error('fichier trop volumineux');
+  return b;
+});
+
 h('larp:fichiers', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Fichiers résultats LARP ou fichier de saisie (.csv)', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Résultats', extensions: ['xls', 'xlsx', 'xlsm', 'csv'] }] });
   if (r.canceled) return null;

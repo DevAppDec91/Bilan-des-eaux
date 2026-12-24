@@ -2,7 +2,7 @@
    hebdomadaire VA / PI, précipitations et F42. Chaque onglet reprend une feuille du classeur avec ses calculs.
    Valeurs : « < 96,02 » pour une valeur inférieure au seuil de décision. */
 'use strict';
-const Saisie = { rapportsLase: [], datesSem: {} };
+const Saisie = { rapportsLase: [], datesSem: {}, laseDossier: null };
 const fN = (x, d = 0) => Eaux.fmtNb(x, d), fS = x => Eaux.supTxt(Eaux.fmtSci(x));
 const unitesSaisie = { bqm3: { l: 'Bq/m3', versBqL: x => x / 1000, deBqL: x => x * 1000 }, gbqm3: { l: 'GBq/m3', versBqL: x => x * 1e6, deBqL: x => x / 1e6 }, bql: { l: 'Bq/L', versBqL: x => x, deBqL: x => x } };
 /* champ de saisie d'une mesure (point|période|radionucléide) dans l'unité de la feuille */
@@ -140,12 +140,17 @@ function ongletHdc(pane, N, peindre) {
 }
 
 /* ---------- M - Capacités : rapports du LASE ---------- */
+const srcLase = x => x.fichier && x.fichier !== x.rapport ? `${x.rapport} — ${x.fichier}` : (x.rapport || 'LASE');
 function ongletCap(pane, N, peindre) {
   const R = Data.calc(N), I = Data.index(N);
   const pts = ['CAP_OSIRIS', 'CAP_C1', 'CAP_C2', 'CAP_C3', 'CAP_ISIS'];
   const place = id => Saisie.rapportsLase.some(r => r.vals.some(x => x.id === id && x.place));
   pane.innerHTML = `<div class="card"><h3>1. Rapport d'analyses du LASE</h3>
       <p class="muted small" style="margin-top:0">Glissez le rapport PDF du LASE (ou un .txt / .md converti), ou collez son texte : les valeurs ³H de Piscine Osiris, Canal 1, Canal 2, Canal 3 et Piscine Isis sont extraites. Le PDF est lu sur ce poste (reconnaissance optique si le texte n'est pas exploitable), rien n'est envoyé.</p>
+      <div class="lase-dossier">
+        <div class="bar" style="margin:0 0 6px"><button class="btn" id="c-chercher" data-ro-ok="1" title="Dossier et début du nom : Configuration → Dossiers → Rapports des capacités (LASE)">📂 Chercher les rapports dans le dossier LASE</button><span class="small muted" id="c-cible"></span></div>
+        <div id="c-liste"></div>
+      </div>
       <div class="drop" id="c-drop" tabindex="0">Glisser le fichier ici, ou <label class="btn" style="margin-left:6px">choisir un fichier<input type="file" id="c-file" accept=".pdf,.md,.txt,application/pdf,text/plain" multiple hidden></label> <button class="btn" id="c-coller">coller le texte</button></div>
       <div id="c-texte" hidden style="margin-top:10px"><textarea id="c-txt" rows="6" style="width:100%;font:12px monospace" placeholder="Contenu du rapport"></textarea><div class="bar"><button class="btn pri" id="c-analyser">Extraire les valeurs</button></div></div>
       <div id="c-etat" class="small" style="margin-top:8px"></div>
@@ -161,21 +166,70 @@ function ongletCap(pane, N, peindre) {
       <div class="graph">${Graph.svg({ titre: `${N} - Activité volumique du tritium au niveau des capacités (Bq/L)`, unite: 'Bq/L', type: 'ligne', points: R.cap.mois.map((m, i) => ({ x: Eaux.MOIS[i].slice(0, 4) + '.', y: m.moy })) }, { w: 900, h: 330 })}</div></div>`;
   const etat = (t, cls) => { const e = $('#c-etat', pane); e.textContent = t || ''; e.className = 'small ' + (cls ? 'msg-' + cls : ''); };
   const poser = async (vals, mois) => {
-    for (const x of vals) { await Data.ecrireMesure(N, x.cle, Eaux.periodeM(mois), 'H3', { v: x.gbq * 1e6, inf: x.inf }, { source: x.rapport || 'LASE' }); x.place = true; }
+    for (const x of vals) { await Data.ecrireMesure(N, x.cle, Eaux.periodeM(mois), 'H3', { v: x.gbq * 1e6, inf: x.inf }, { source: srcLase(x) }); x.place = true; }
     await Data.charger(N); peindre(); UI.toast(`${vals.length} valeur(s) placée(s) en ${Eaux.MOIS[mois - 1]} ${N}.`, 'ok');
   };
   const charger = async fichiers => {
+    const lus = [];
     for (const f of fichiers) {
       try {
         etat('Lecture de ' + f.name + '…');
         const r = await Lase.lire(f, m => etat(f.name + ' : ' + m));
         if (!r.vals.length) { etat(f.name + ' : aucune valeur ³H trouvée (échantillons Canal 1-3, Piscine Osiris, Piscine Isis).', 'bad'); continue; }
-        r.vals.forEach(x => { x.rapport = r.rapport; });
+        r.vals.forEach(x => { x.rapport = r.rapport; x.fichier = f.name; }); r.fichier = f.name; lus.push(r);
         Saisie.rapportsLase = Saisie.rapportsLase.filter(x => x.rapport !== r.rapport).concat([r]);
         peindre(); etat(f.name + (r.ocr ? ' lu par reconnaissance optique : vérifiez les valeurs avant de les placer.' : ' lu.'), r.ocr ? 'warn' : 'ok');
       } catch (e) { etat(f.name + ' : PDF illisible (' + (e.message || e) + ').', 'bad'); }
     }
+    return lus;
   };
+  /* rapports PDF trouvés dans le dossier configuré (recherche dans tous les sous-dossiers) */
+  const normNom = t => String(t || '').toUpperCase().replace(/\.PDF$/, '').replace(/[\s_]+/g, '');
+  const sources = new Set(((Data.cache.get(N) || {}).mesures || []).filter(m => /^CAP_/.test(m.point) && m.source && m.source !== 'saisie').map(m => normNom(m.source)));
+  // source d'une valeur placée depuis un PDF : « n° du rapport — nom du fichier » (le n° LASE-… diffère du nom C-DA-…)
+  const dejaPlace = nom => { const b = normNom(nom); return [...sources].some(x => x.includes(b)); };
+  const dejaLu = nom => Saisie.rapportsLase.some(r => normNom(r.fichier || r.rapport) === normNom(nom));
+  const peindreListe = () => {
+    const L = Saisie.laseDossier, el = $('#c-liste', pane); if (!el) return;
+    if (!L || L.annee !== N) { el.innerHTML = ''; $('#c-cible', pane).textContent = ''; return; }
+    $('#c-cible', pane).innerHTML = `${esc(L.chemin)} — <b>${esc(L.prefixe)}…pdf</b>`;
+    if (!L.accessible) { el.innerHTML = '<div class="msg-bad small">Dossier inaccessible (réseau, droits ou chemin à corriger dans Configuration → Dossiers).</div>'; return; }
+    if (!L.fichiers.length) { el.innerHTML = `<div class="small muted">Aucun fichier ${esc(L.prefixe)}…pdf dans ce dossier ni dans ses sous-dossiers.</div>`; return; }
+    const nouveaux = L.fichiers.filter(f => !dejaPlace(f.nom)).length;
+    el.innerHTML = `<div class="tbl-wrap" style="max-height:260px"><table class="t"><thead><tr><th><input type="checkbox" id="c-tous"></th><th>Fichier</th><th>Sous-dossier</th><th>Modifié</th><th>État</th></tr></thead><tbody>
+      ${L.fichiers.map((f, i) => `<tr><td><input type="checkbox" data-f="${i}" ${dejaPlace(f.nom) ? '' : 'checked'}></td><td>${esc(f.nom)}</td><td class="small muted">${esc(f.dossier)}</td><td class="small">${f.date ? UI.dateTime(f.date) : ''}</td><td>${dejaPlace(f.nom) ? '<span class="badge b-ok">placé</span>' : dejaLu(f.nom) ? '<span class="badge">lu</span>' : '<span class="badge b-warn">nouveau</span>'}</td></tr>`).join('')}</tbody></table></div>
+      ${L.tronque ? '<div class="small msg-warn">Recherche interrompue (dossier très volumineux ou réseau lent) : la liste peut être incomplète.</div>' : ''}
+      <div class="bar" style="margin:6px 0 10px"><span class="small muted">${L.fichiers.length} rapport(s), ${nouveaux} pas encore placé(s)</span><span class="sp"></span><button class="btn" id="c-lire">Lire la sélection</button><button class="btn pri" id="c-lire-placer" title="Lit les rapports cochés et place leurs valeurs selon le mois du rapport (rapports de l'année ${N} seulement)">Lire et placer la sélection</button></div>`;
+    $('#c-tous', el).onchange = e => $$('[data-f]', el).forEach(c => { c.checked = e.target.checked; });
+    const lireSel = async placer => {
+      const sel = $$('[data-f]:checked', el).map(c => L.fichiers[+c.dataset.f]);
+      if (!sel.length) { UI.toast('Cochez au moins un rapport.', 'bad'); return; }
+      const fichiers = [];
+      for (const f of sel) {
+        try { etat('Ouverture de ' + f.nom + '…'); const b = await api.laseLire(f.chemin); fichiers.push(new File([b], f.nom, { type: 'application/pdf' })); }
+        catch (e) { etat(f.nom + ' : ' + UI.errMsg(e), 'bad'); }
+      }
+      const lus = await charger(fichiers);
+      if (!placer) return;
+      let n = 0; const autres = [];
+      for (const r of lus) {
+        const x = r.vals[0]; if (!x) continue;
+        if (x.annee !== N || r.ocr) { autres.push(`${r.rapport}${r.ocr ? ' (lu par reconnaissance optique : à vérifier)' : ` (${x.annee})`}`); continue; }
+        for (const v of r.vals) { await Data.ecrireMesure(N, v.cle, Eaux.periodeM(v.mois), 'H3', { v: v.gbq * 1e6, inf: v.inf }, { source: srcLase(v) }); v.place = true; n++; }
+      }
+      await Data.charger(N); peindre();
+      UI.toast(`${n} valeur(s) placée(s)${autres.length ? ` ; à placer à la main : ${autres.join(', ')}` : ''}.`, autres.length ? 'warn' : 'ok', autres.length ? 8000 : 4000);
+    };
+    $('#c-lire', el).onclick = () => lireSel(false);
+    $('#c-lire-placer', el).onclick = () => lireSel(true);
+  };
+  $('#c-chercher', pane).onclick = async () => {
+    const b = $('#c-chercher', pane); b.disabled = true; etat('Recherche des rapports dans le dossier LASE…');
+    try { Saisie.laseDossier = await api.laseChercher(N); etat(''); peindreListe(); }
+    catch (e) { etat(UI.errMsg(e), 'bad'); }
+    finally { b.disabled = false; }
+  };
+  peindreListe();
   const drop = $('#c-drop', pane);
   drop.ondragover = e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); drop.classList.add('over'); } };
   drop.ondragleave = () => drop.classList.remove('over');

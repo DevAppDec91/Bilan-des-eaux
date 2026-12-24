@@ -61,6 +61,13 @@ const zx = Z.ouvrir(ex), docx = zx['word/document.xml'].toString(), sectM = cr.b
 ok(sectM && docx.includes((/<w:pgMar[^>]*>/.exec(sectM) || [''])[0]) && /<w:tblW w:w="\d+"/.test(docx), 'export Word : marges et largeur du texte du modèle');
 ok(Object.keys(zx).every(k => !/\.(xml|rels)$/.test(k) || E.xmlParse(zx[k].toString()).k.length), 'export Word : paquet lisible');
 
+/* ---------- dossier et nom génériques des rapports LASE ---------- */
+ok(E.resoudreAnnee('CEP-{ANNEE+1}/C-DA-{AA}-{AA-1}-{ANNEE}', 2026) === 'CEP-2027/C-DA-26-25-2026', 'LASE : {ANNEE}, {AA} et décalages');
+const lc = E.laseCible({}, 2026);
+ok(/\\CEP-2027\\01-Contrôle de l'activité volumique des capacités eau des piscines et canaux$/.test(lc.chemin) && lc.prefixe === 'C-DA-26' && lc.auto, 'LASE : réglage par défaut (bilan 2026 → CEP-2027, C-DA-26)');
+const lm = E.laseCible({ chemin: 'X\\{ANNEE}', prefixe: 'R{AA}', annee: 2024 }, 2026);
+ok(lm.chemin === 'X\\2024' && lm.prefixe === 'R24' && !lm.auto && lm.annee === 2024, 'LASE : année choisie à la main');
+
 /* ---------- vrai rapport 2025 ---------- */
 if (fs.existsSync(REEL('INB_40_Bilan_des_eaux_2025_SRP.docx'))) {
   const r = M.creer(fs.readFileSync(REEL('INB_40_Bilan_des_eaux_2025_SRP.docx')), 'INB_40_Bilan_des_eaux_2025_SRP.docx');

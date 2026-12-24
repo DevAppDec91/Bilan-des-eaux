@@ -26,9 +26,20 @@ const CHAMPS_DOSSIERS = [
 async function cfgDossiers(pane) {
   const s = Object.assign({ deplacer: true, auto: false }, await api.getParam('dossiers', {}));
   const pb = Object.assign({ stable: 5 }, await api.getParam('bilan_params', {}));
+  const la = Object.assign({}, Eaux.LASE_DEFAUT, await api.getParam('lase', {}));
   pane.innerHTML = `<div class="card"><h3>Paramètres du bilan</h3><div class="form"><label class="fld"><span class="lbl">Seuil « stable » (%)</span><input id="b-stable" type="number" min="0" max="50" step="0.5" value="${+pb.stable}"></label></div>
     <div class="small muted">Écart avec l'année précédente en dessous duquel une évolution est dite « stable » : colonnes Observation des tableaux 19 et 20, phrases chiffrées, comparaisons, commentaires d'évolution, balises {{sens}} et {{evolpct}} du modèle Word.</div>
     <div class="bar" style="margin:10px 0 0"><span class="sp"></span><button class="btn pri" id="b-save">Enregistrer</button></div></div>
+    <div class="card"><h3>Rapports des capacités (LASE)</h3>
+      <div class="form">
+        <label class="fld" style="grid-column:1/-1"><span class="lbl">Dossier générique des rapports PDF (recherche dans tous ses sous-dossiers)</span><input id="l-chemin" value="${esc(la.chemin)}"></label>
+        <label class="fld"><span class="lbl">Début du nom des fichiers</span><input id="l-prefixe" value="${esc(la.prefixe)}"></label>
+        <label class="fld"><span class="lbl">Année</span><select id="l-mode" data-kb="none"><option value="auto">Automatique (année du bilan)</option><option value="manuel">Choisie à la main</option></select></label>
+        <label class="fld" id="l-an-f"><span class="lbl">Année choisie</span><input id="l-an" type="number" min="2000" max="2100" value="${la.annee === 'auto' ? Data.annee : +la.annee}"></label>
+      </div>
+      <div class="small muted">Dans le dossier et le début du nom, <code>{ANNEE}</code> est remplacé par l'année sur 4 chiffres et <code>{AA}</code> par ses 2 derniers chiffres ; un décalage est possible : <code>{ANNEE+1}</code>, <code>{AA-1}</code>. Seuls les fichiers PDF dont le nom commence ainsi sont proposés.</div>
+      <div class="small" id="l-apercu" style="margin-top:6px"></div>
+      <div class="bar" style="margin:10px 0 0"><button class="btn" id="l-test" data-ro-ok="1">Chercher les rapports</button><button class="btn" id="l-defaut">Valeurs par défaut</button><span id="l-res"></span><span class="sp"></span><button class="btn pri" id="l-save">Enregistrer</button></div></div>
     <div class="card"><h3>Import des résultats LARP</h3>${UI.form(CHAMPS_DOSSIERS, s)}
     <div class="bar" style="margin:14px 0 0"><button class="btn" id="d-test" data-ro-ok="1">Tester les dossiers</button><span id="d-res"></span><span class="sp"></span><button class="btn pri" id="d-save">Enregistrer</button></div></div>`;
   UI.bind(pane);
@@ -39,6 +50,30 @@ async function cfgDossiers(pane) {
   };
   $('#d-save', pane).onclick = async () => {
     try { await api.setParam('dossiers', Object.assign({}, s, UI.read(pane, CHAMPS_DOSSIERS))); UI.toast('Dossiers enregistrés.', 'ok'); } catch (e) { UI.toast(UI.errMsg(e), 'bad'); }
+  };
+  const laLire = () => ({ chemin: $('#l-chemin', pane).value.trim(), prefixe: $('#l-prefixe', pane).value.trim(), annee: $('#l-mode', pane).value === 'auto' ? 'auto' : +$('#l-an', pane).value });
+  const laApercu = () => {
+    const r = laLire(); $('#l-an-f', pane).style.display = r.annee === 'auto' ? 'none' : '';
+    const c = Eaux.laseCible(r, Data.annee);
+    $('#l-apercu', pane).innerHTML = `${c.auto ? `Pour le bilan ${Data.annee}` : `Année ${c.annee}`} : <code>${esc(c.chemin)}</code> — fichiers <code>${esc(c.prefixe)}…pdf</code>`;
+  };
+  $('#l-mode', pane).value = la.annee === 'auto' ? 'auto' : 'manuel';
+  ['#l-chemin', '#l-prefixe', '#l-an'].forEach(k => { $(k, pane).oninput = laApercu; }); $('#l-mode', pane).onchange = laApercu; laApercu();
+  $('#l-defaut', pane).onclick = () => { $('#l-chemin', pane).value = Eaux.LASE_DEFAUT.chemin; $('#l-prefixe', pane).value = Eaux.LASE_DEFAUT.prefixe; $('#l-mode', pane).value = 'auto'; laApercu(); };
+  $('#l-save', pane).onclick = async () => {
+    const r = laLire();
+    if (!r.chemin || !r.prefixe) { UI.toast('Dossier et début du nom obligatoires.', 'bad'); return; }
+    if (r.annee !== 'auto' && !(r.annee >= 2000 && r.annee <= 2100)) { UI.toast('Année entre 2000 et 2100.', 'bad'); return; }
+    try { await api.setParam('lase', r); Object.assign(la, r); UI.toast('Réglage des rapports LASE enregistré.', 'ok'); } catch (e) { UI.toast(UI.errMsg(e), 'bad'); }
+  };
+  $('#l-test', pane).onclick = async () => {
+    const r = laLire(), res = $('#l-res', pane);
+    if (JSON.stringify(r) !== JSON.stringify({ chemin: la.chemin, prefixe: la.prefixe, annee: la.annee })) { res.innerHTML = '<span class="badge b-warn">Enregistrez d\'abord le réglage</span>'; return; }
+    res.innerHTML = '<span class="badge">Recherche…</span>';
+    try {
+      const x = await api.laseChercher(Data.annee);
+      res.innerHTML = !x.accessible ? '<span class="badge b-bad">Dossier inaccessible</span>' : `<span class="badge ${x.fichiers.length ? 'b-ok' : 'b-warn'}">${x.fichiers.length} rapport(s) ${esc(x.prefixe)}…pdf${x.tronque ? ' (recherche incomplète)' : ''}</span>`;
+    } catch (e) { res.innerHTML = `<span class="badge b-bad">${esc(UI.errMsg(e))}</span>`; }
   };
   $('#b-save', pane).onclick = async () => {
     const v = Eaux.num($('#b-stable', pane).value);

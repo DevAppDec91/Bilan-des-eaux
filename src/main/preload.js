@@ -8,7 +8,7 @@ contextBridge.exposeInMainWorld('api', {
   syncNow: inv('sync:now'), netCheck: inv('net:check'), netTest: inv('net:test'), dirTest: inv('dir:test'),
   status: inv('status:get'), getConfig: inv('config:get'), setConfig: inv('config:set'),
   openDir: inv('dialog:openDir'), readExcel: inv('excel:read'), writeExcel: inv('excel:write'),
-  lotEcrire: inv('lot:ecrire'), larpScan: inv('larp:scan'), larpImporter: inv('larp:importer'), larpFichiers: inv('larp:fichiers'),
+  lotEcrire: inv('lot:ecrire'), larpScan: inv('larp:scan'), larpImporter: inv('larp:importer'), larpFichiers: inv('larp:fichiers'), laseChercher: inv('lase:chercher'), laseLire: inv('lase:lire'),
   importLire: inv('import:lire'), importAppliquer: inv('import:appliquer'), csvLire: inv('csv:lire'), rapportDocx: inv('rapport:docx'),
   modeleEtat: inv('modele:etat'), modeleCreer: inv('modele:creer'), modeleRemplacer: inv('modele:remplacer'), modeleTelecharger: inv('modele:telecharger'), modeleGenerer: inv('modele:generer'),
   savePdf: inv('pdf:save'), print: inv('print'), existe: inv('fichier:existe'),

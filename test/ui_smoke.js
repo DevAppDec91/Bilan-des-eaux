@@ -85,6 +85,34 @@ const verif = (c, m) => { if (!c) throw new Error('ÉCHEC : ' + m); console.log(
   await win.waitForTimeout(800); await shot('10_capacites');
   verif(await win.inputValue('[data-m="CAP_OSIRIS|M12|H3|gbqm3"]') === '0,0501', 'capacités : rapport LASE placé en décembre');
 
+  // rapports PDF du LASE cherchés dans le dossier configuré (dossier générique avec l'année, sous-dossiers, début du nom)
+  const pdfTexte = lignes => {
+    const flux = 'BT /F1 10 Tf 40 800 Td 14 TL ' + lignes.map(l => '(' + l.replace(/[\\()]/g, c => '\\' + c) + ') Tj T*').join(' ') + ' ET';
+    const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      `<< /Length ${Buffer.byteLength(flux, 'latin1')} >>\nstream\n${flux}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'];
+    let out = '%PDF-1.4\n'; const pos = [];
+    objs.forEach((o, i) => { pos.push(Buffer.byteLength(out, 'latin1')); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+    const xref = Buffer.byteLength(out, 'latin1');
+    out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + pos.map(p => String(p).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return Buffer.from(out, 'latin1');
+  };
+  const LASE = path.join(DATA, 'CEP'), sous = path.join(LASE, 'CEP-2027', '01-Capacites', 'Novembre');
+  fs.mkdirSync(sous, { recursive: true });
+  fs.writeFileSync(path.join(sous, 'C-DA-26-140 capacites novembre.pdf'), pdfTexte(["RAPPORT D'ANALYSES N\xb0 : LASE-26-131", 'Echantillon : Piscine Osiris 11/2026 | 3H = 5,07E-02', 'Echantillon : Canal 1 11/2026 | 3H = 5,02E-02', 'Echantillon : Canal 2 11/2026 | 3H = 5,04E-02', 'Echantillon : Canal 3 11/2026 | 3H = 5,03E-02', 'Echantillon : Piscine Isis 11/2026 | 3H = 3,10E-02']));
+  fs.writeFileSync(path.join(sous, 'Autre rapport.pdf'), pdfTexte(['sans rapport']));
+  fs.writeFileSync(path.join(LASE, 'C-DA-25-090.pdf'), pdfTexte(['annee precedente']));
+  await win.evaluate(c => api.setParam('lase', { chemin: c, prefixe: 'C-DA-{AA}', annee: 'auto' }), path.join(LASE, 'CEP-{ANNEE+1}'));
+  await go('saisie', { tab: 'cap' }); await win.waitForSelector('#c-chercher');
+  await win.click('#c-chercher'); await win.waitForSelector('#c-liste table');
+  verif((await win.$$('#c-liste tbody tr')).length === 1 && /C-DA-26-140/.test(await win.textContent('#c-liste')), 'rapports LASE : 1 fichier C-DA-26…pdf trouvé dans les sous-dossiers de CEP-2027');
+  await win.click('#c-lire-placer'); await win.waitForFunction(() => document.querySelector('[data-m="CAP_OSIRIS|M11|H3|gbqm3"]') && document.querySelector('[data-m="CAP_OSIRIS|M11|H3|gbqm3"]').value === '0,0507', null, { timeout: 30000 });
+  await shot('10b_capacites_dossier');
+  verif(/C-DA-26-140/.test(await win.evaluate(async () => ((await api.list('mesures')).find(m => m.id === '2026|CAP_OSIRIS|M11|H3') || {}).source)), 'rapports LASE : valeurs de novembre placées, source = n° du rapport et nom du fichier');
+  await win.click('#c-chercher'); await win.waitForSelector('#c-liste .badge.b-ok');
+  verif(/placé/.test(await win.textContent('#c-liste tbody tr')), 'rapports LASE : fichier marqué « placé » à la recherche suivante');
+  await go('config', { tab: 'dossiers' }); await win.waitForSelector('#l-apercu code'); await shot('10c_config_lase');
+  verif(/CEP-2027/.test(await win.textContent('#l-apercu')) && /C-DA-26/.test(await win.textContent('#l-apercu')), 'configuration : aperçu du dossier et du nom des rapports LASE pour le bilan 2026');
+
   // rapport 2026 : tableaux, exports
   await go('rapport'); await win.waitForSelector('table.rap'); await shot('11_rapport');
   const t3 = await win.textContent('.card:has(h3:text-matches("Tableau 3 :")) tbody tr:first-child');
